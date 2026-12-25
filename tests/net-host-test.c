@@ -47,16 +47,94 @@ bool e1000_get_info(struct e1000_info *info) {
     return true;
 }
 
+/* A modeled mode-2 down-counter, intentionally independent of IRQ ticks. */
+static struct timer_stats fake_timer = {1193182U, 100U, 11932U, 99998U};
+static uint16_t fake_count = 11932U;
+static bool fake_counter_available = true;
+
 bool timer_get_stats(struct timer_stats *stats) {
     if (stats == NULL) {
         return false;
     }
-    *stats = (struct timer_stats){1193182U, 100U, 11932U, 99998U};
+    *stats = fake_timer;
     return true;
 }
 
-uint64_t timer_ticks(void) {
-    return 1ULL;
+bool timer_read_pit_count(uint16_t *count) {
+    if ((count == NULL) || !fake_counter_available) {
+        return false;
+    }
+    *count = fake_count;
+    return true;
+}
+
+static void advance_pit(uint16_t counts) {
+    const uint32_t zero_based = (uint32_t)fake_count - 1U;
+    fake_count = (uint16_t)(((zero_based + fake_timer.divisor - counts) %
+                            fake_timer.divisor) + 1U);
+}
+
+static void test_polled_clock(void) {
+    struct timer_poll_clock clock;
+    uint32_t remaining;
+    uint32_t samples;
+
+    fake_timer = (struct timer_stats){1000U, 10U, 100U, 10000U};
+    fake_count = 90U;
+    check(timer_poll_start(&clock), "polled timer start");
+    advance_pit(10U);
+    check(!timer_poll_expired(&clock, 11U), "timer waits 10 of 11ms");
+    advance_pit(1U);
+    check(timer_poll_expired(&clock, 11U) && clock.valid,
+          "timer expires at 11ms");
+    check(timer_poll_elapsed_ms(&clock) == 11U, "milliseconds units");
+
+    fake_count = 5U;
+    check(timer_poll_start(&clock), "timer start before wrap");
+    advance_pit(7U);
+    check(fake_count == 98U && timer_poll_elapsed_ms(&clock) == 7U,
+          "PIT reload accounted for");
+
+    /* Real PIT frequency: exactly 1,789,773 counts for a 1500ms deadline.
+     * Sample intervals shorter than the mode-2 reload period. */
+    fake_timer = (struct timer_stats){1193182U, 100U, 11932U, 99998U};
+    fake_count = 11932U;
+    check(timer_poll_start(&clock), "real frequency start");
+    remaining = 1789772U;
+    while (remaining > 0U) {
+        const uint16_t step = (remaining > 5000U) ? 5000U :
+            (uint16_t)remaining;
+        advance_pit(step);
+        check(!timer_poll_expired(&clock, 1500U), "not expired one count early");
+        remaining -= step;
+    }
+    advance_pit(1U);
+    check(timer_poll_expired(&clock, 1500U) && clock.valid,
+          "real 1500ms deadline reached at exact oscillator count");
+    check(timer_poll_elapsed_ms(&clock) == 1500U, "real frequency RTT units");
+
+    fake_count = 100U;
+    check(timer_poll_start(&clock), "stall test setup");
+    for (samples = 0U; samples < 100000U; ++samples) {
+        if (timer_poll_expired(&clock, 1500U)) {
+            break;
+        }
+    }
+    check(samples < 100000U && !clock.valid,
+          "frozen clock terminates without false valid timeout");
+    check(timer_poll_elapsed_ms(&clock) == UINT32_MAX,
+          "stalled clock has no valid RTT");
+    check(timer_poll_start(&clock), "bad sample test setup");
+    fake_count = 11933U;
+    check(timer_poll_expired(&clock, 1500U) && !clock.valid,
+          "out-of-range counter fails closed");
+    fake_count = 100U;
+    check(timer_poll_start(&clock), "failed read test setup");
+    fake_counter_available = false;
+    check(timer_poll_expired(&clock, 1500U) && !clock.valid,
+          "failed counter read fails closed");
+    check(!timer_poll_start(&clock), "unavailable clock cannot start");
+    fake_counter_available = true;
 }
 
 int main(void) {
@@ -97,6 +175,8 @@ int main(void) {
           "dns oversized label rejected");
     check(!net_dns_skip_name(dns, 1U, 1U, &consumed),
           "dns offset bounds");
+
+    test_polled_clock();
 
     if (failures != 0U) {
         return EXIT_FAILURE;

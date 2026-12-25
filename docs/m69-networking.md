@@ -70,18 +70,48 @@ lease.
 
 The x86-64 syscall entry masks IF through IA32_FMASK. A network syscall therefore
 must not depend on interrupt-driven `timer_ticks()` advancing while the syscall
-is active. M69 latches and reads PIT channel 0 directly for bounded polling
-timeouts and millisecond round-trip reporting while leaving the established PIT
-configuration intact.
+is active. The original October implementation switched to IRQ-driven ticks,
+which never advanced during a silent response wait; its tick/millihertz
+conversion also did not produce microseconds. The December 25 correction uses
+a shared `timer_poll_clock` to latch PIT channel 0 without reprogramming the
+established scheduler timer, enabling interrupts, or requiring IRQ0 delivery.
+
+The mode-2 down-counter tracks oscillator counts across a reload; deadlines
+are converted from milliseconds into rounded-up counts using the input clock
+frequency (1,193,182 Hz), and elapsed time back into milliseconds. Receive
+polling is divided into small batches so that samples are frequent relative to
+one PIT period. A failed, out-of-range or stalled counter fails closed rather
+than inventing an elapsed time or polling forever on an unchanged counter.
+ICMP response timing starts after the bounded transmit completes.
+
+This is the existing single-CPU PIC/PIT platform's short polling clock, not a
+general SMP monotonic time service. To count reloads correctly, sample at least
+once per PIT period; delayed samples (e.g. VM suspension) may undercount elapsed
+time. Physical timing and later interrupt-driven networking remain to be
+verified. The synchronous network syscall remains a bounded polling path,
+not a background networking service.
 
 ## Acceptance
 
 Host tests exercise IPv4 literal bounds, checksum validation and hostile DNS
-name/compression cases.
+name/compression cases. They also model the actual polled-clock arithmetic:
+down-counting, reload, exact 1500 ms at the PIT input frequency, RTT units,
+invalid reads and a stuck counter. The IRQ tick counter is not needed.
 
 The focused QEMU acceptance uses `-nic user,model=e1000`, obtains the normal
 QEMU user-network DHCP address `10.0.2.15`, and requires four ICMP replies from
-the QEMU gateway `10.0.2.2`.
+the QEMU gateway `10.0.2.2`. The negative test then pings an unoccupied local
+virtual address `10.0.2.99`, requires the shell to report a failure after the
+1500 ms ARP deadline (with host scheduling tolerance), and requires another
+successful gateway ping. A separate boot with an E1000 connected only to an
+isolated QEMU hub checks the missing-DHCP 3000 ms deadline and shell recovery.
+DNS and silent ICMP end-to-end paths still need separate focused acceptance.
+
+On the October baseline `d75865a3022e698849b37fbf5bf615ef30b96a7f`, the
+new ARP-failure regression timed out waiting for the next prompt. With the
+polled-clock fix, the regression returns and the following gateway ping works.
+The host timings demonstrate virtual behavior only; they are not physical
+performance claims.
 
 The intended physical interactive tests are:
 

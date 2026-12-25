@@ -335,6 +335,7 @@ KERNEL_C_SOURCES := \
 	kernel/core/pci_inventory.c \
 	kernel/core/pci_inventory_x86.c \
 	kernel/core/net.c \
+	kernel/core/timer_poll.c \
 	kernel/core/xhci.c \
 	kernel/core/usb_topology.c \
 	kernel/core/usb_hid.c \
@@ -584,13 +585,13 @@ $(BORINGFS_FIXTURE): tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALID
 	$(HOST_CC) $(HOST_CPPFLAGS) $(HOST_CFLAGS) \
 		tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALIDATE) -o $@
 
-$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c \
+$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c \
 		kernel/include/boring/net.h kernel/include/boring/e1000.h \
 		kernel/include/boring/syscall_abi.h kernel/include/boring/cpu.h \
 		kernel/include/boring/io.h kernel/include/boring/timer.h
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) \
-		tests/net-host-test.c kernel/core/net.c -o $@
+		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c -o $@
 
 $(BORINGFS_VFS_HOST_TEST): tests/boringfs-vfs-host-test.c \
 		kernel/fs/boringfs_vfs.c kernel/core/block_device.c \

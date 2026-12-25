@@ -14,9 +14,10 @@ PID=
 CAT_PID=
 SERIAL_FD_OPEN=0
 
-cleanup() {
+stop_vm() {
     if [ "${SERIAL_FD_OPEN}" -eq 1 ]; then
         exec 3>&-
+        SERIAL_FD_OPEN=0
     fi
     if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
         kill "${PID}" 2>/dev/null || true
@@ -26,6 +27,12 @@ cleanup() {
         kill "${CAT_PID}" 2>/dev/null || true
         wait "${CAT_PID}" 2>/dev/null || true
     fi
+    PID=
+    CAT_PID=
+}
+
+cleanup() {
+    stop_vm
     rm -rf "${TMPDIR_PATH}"
 }
 trap cleanup EXIT INT TERM
@@ -44,8 +51,9 @@ prompt_count() {
 
 wait_for_prompt() {
     target=$1
+    max_attempts=${2:-400}
     attempt=0
-    while [ "${attempt}" -lt 400 ]; do
+    while [ "${attempt}" -lt "${max_attempts}" ]; do
         count=$(prompt_count)
         if [ "${count}" -ge "${target}" ]; then
             return 0
@@ -64,26 +72,32 @@ wait_for_prompt() {
 
 make -C "${ROOT}" TEST_MODE=m69-network
 
-mkfifo "${SERIAL_IN}" "${SERIAL_OUT}"
-exec 3<> "${SERIAL_IN}"
-SERIAL_FD_OPEN=1
-stdbuf -o0 tr -d '\r' < "${SERIAL_OUT}" > "${LOG}" &
-CAT_PID=$!
+start_vm() {
+    rm -f "${SERIAL_IN}" "${SERIAL_OUT}"
+    : > "${LOG}"
+    mkfifo "${SERIAL_IN}" "${SERIAL_OUT}"
+    exec 3<> "${SERIAL_IN}"
+    SERIAL_FD_OPEN=1
+    stdbuf -o0 tr -d '\r' < "${SERIAL_OUT}" > "${LOG}" &
+    CAT_PID=$!
 
-"${QEMU}" \
-    -M q35 \
-    -cpu "${QEMU_CPU}" \
-    -m 128M \
-    -cdrom "${ROOT}/build/boringos.iso" \
-    -boot d \
-    -display none \
-    -serial "pipe:${SERIAL_BASE}" \
-    -monitor none \
-    -nic user,model=e1000 \
-    -no-reboot \
-    -no-shutdown \
-    > /dev/null 2> "${QEMU_LOG}" &
-PID=$!
+    "${QEMU}" \
+        -M q35 \
+        -cpu "${QEMU_CPU}" \
+        -m 128M \
+        -cdrom "${ROOT}/build/boringos.iso" \
+        -boot d \
+        -display none \
+        -serial "pipe:${SERIAL_BASE}" \
+        -monitor none \
+        "$@" \
+        -no-reboot \
+        -no-shutdown \
+        > /dev/null 2> "${QEMU_LOG}" &
+    PID=$!
+}
+
+start_vm -nic user,model=e1000
 
 wait_for_prompt 1
 printf '%s\n' 'ping 10.0.2.2' >&3
@@ -99,4 +113,48 @@ for seq in 1 2 3 4; do
         fail_dump "missing M69 ICMP reply sequence ${seq}"
 done
 
+# An unoccupied address in QEMU's private subnet never answers ARP.  A
+# positive gateway reply alone would not detect a stalled timeout clock.
+# Give the 1500 ms guest deadline generous scheduling slack, but reject
+# immediate false expiry as well as a shell that never returns.
+monotonic_ms() {
+    python3 -c 'import time; print(time.monotonic_ns() // 1000000)'
+}
+start=$(monotonic_ms)
+printf '%s\n' 'ping 10.0.2.99' >&3
+wait_for_prompt 3 150
+elapsed=$(( $(monotonic_ms) - start ))
+[ "${elapsed}" -ge 1200 ] && [ "${elapsed}" -lt 15000 ] ||
+    fail_dump "M69 unreachable peer deadline outside tolerance: ${elapsed} ms"
+grep -Fqx 'ping: network I/O failed' "${LOG}" ||
+    fail_dump 'M69 unreachable peer did not report failure'
+
+# A failed lookup must not poison the driver, ARP cache or shell.
+printf '%s\n' 'ping 10.0.2.2' >&3
+wait_for_prompt 4
+[ "$(grep -Fxc '4 packets transmitted, 4 received, 0% packet loss' "${LOG}")" -eq 2 ] ||
+    fail_dump 'M69 reachable peer did not recover after timeout'
+
+printf 'M69 unreachable ARP peer returned after %s ms; gateway recovered.\n' "${elapsed}"
+# An entirely isolated link has an actual E1000 NIC but no DHCP server.
+# This exercises the 3000 ms timeout from a fresh boot, not a cached lease.
+stop_vm
+start_vm -netdev hubport,id=isolated,hubid=0 -device e1000,netdev=isolated
+wait_for_prompt 1
+start=$(monotonic_ms)
+printf '%s\n' 'ping 10.0.2.2' >&3
+wait_for_prompt 2 150
+elapsed=$(( $(monotonic_ms) - start ))
+[ "${elapsed}" -ge 2600 ] && [ "${elapsed}" -lt 15000 ] ||
+    fail_dump "M69 missing DHCP deadline outside tolerance: ${elapsed} ms"
+grep -Fqx 'ping: network unavailable (link or DHCP)' "${LOG}" ||
+    fail_dump 'M69 missing DHCP server did not report failure'
+
+# Prove the shell can execute a new command on the same failed network boot.
+printf '%s\n' 'echo m69-shell-recovered' >&3
+wait_for_prompt 3
+grep -Fqx 'm69-shell-recovered' "${LOG}" ||
+    fail_dump 'M69 shell did not recover after missing DHCP'
+
+printf 'M69 isolated link without DHCP returned after %s ms.\n' "${elapsed}"
 printf '%s\n' 'M69 E1000 DHCP/ARP/IPv4/ICMP QEMU acceptance passed.'

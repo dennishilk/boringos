@@ -45,7 +45,8 @@
 #define NET_ARP_TIMEOUT_MS 1500U
 #define NET_DNS_TIMEOUT_MS 2500U
 #define NET_PING_TIMEOUT_MS 1500U
-#define NET_POLL_SPIN_BUDGET 1024U
+/* Sample the polled PIT frequently even when the receive ring is empty. */
+#define NET_POLL_SPIN_BUDGET 16U
 #define NET_DNS_MAX_POINTER_DEPTH 8U
 #define NET_DNS_MAX_RECORDS 64U
 #define NET_ICMP_PAYLOAD 56U
@@ -74,11 +75,6 @@ struct net_udp_view {
     uint16_t destination_port;
     const uint8_t *payload;
     size_t payload_length;
-};
-
-struct net_clock {
-    uint64_t start_ticks;
-    uint32_t frequency_millihz;
 };
 
 struct dhcp_offer {
@@ -320,48 +316,6 @@ bool net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset,
     }
 }
 
-static bool net_clock_start(struct net_clock *clock) {
-    struct timer_stats stats;
-
-    if ((clock == NULL) || !timer_get_stats(&stats) ||
-        (stats.effective_frequency_millihz == 0U)) {
-        return false;
-    }
-    clock->start_ticks = timer_ticks();
-    clock->frequency_millihz = stats.effective_frequency_millihz;
-    return true;
-}
-
-static uint64_t net_clock_elapsed_us(const struct net_clock *clock) {
-    uint64_t elapsed_ticks;
-
-    if ((clock == NULL) || (clock->frequency_millihz == 0U)) {
-        return UINT64_MAX;
-    }
-    elapsed_ticks = timer_ticks() - clock->start_ticks;
-    if (elapsed_ticks > (UINT64_MAX / 1000000ULL)) {
-        return UINT64_MAX;
-    }
-    return (elapsed_ticks * 1000000ULL) /
-           (uint64_t)clock->frequency_millihz;
-}
-
-static bool net_clock_expired(struct net_clock *clock, uint32_t milliseconds) {
-    const uint64_t elapsed_us = net_clock_elapsed_us(clock);
-    uint64_t target_us;
-
-    target_us = (uint64_t)milliseconds * 1000ULL;
-    return elapsed_us >= target_us;
-}
-
-static uint32_t net_clock_elapsed_ms(struct net_clock *clock) {
-    const uint64_t elapsed_us = net_clock_elapsed_us(clock);
-    const uint64_t elapsed_ms = elapsed_us / 1000ULL;
-
-    return (elapsed_ms > (uint64_t)UINT32_MAX) ?
-        UINT32_MAX : (uint32_t)elapsed_ms;
-}
-
 static void ethernet_header(uint8_t *frame, const uint8_t destination[6],
                             uint16_t ethertype) {
     bytes_copy(&frame[0], destination, 6U);
@@ -521,7 +475,7 @@ static bool resolve_mac(uint32_t destination_ip, uint8_t mac[6]) {
         {0xffU, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU};
     static const uint8_t zero_mac[6] = {0U, 0U, 0U, 0U, 0U, 0U};
     uint32_t next_hop;
-    struct net_clock clock;
+    struct timer_poll_clock clock;
 
     if ((mac == NULL) || !config.configured || (config.address == 0U)) {
         return false;
@@ -545,10 +499,10 @@ static bool resolve_mac(uint32_t destination_ip, uint8_t mac[6]) {
     if (!send_arp(1U, broadcast, next_hop, zero_mac)) {
         return false;
     }
-    if (!net_clock_start(&clock)) {
+    if (!timer_poll_start(&clock)) {
         return false;
     }
-    while (!net_clock_expired(&clock, NET_ARP_TIMEOUT_MS)) {
+    while (!timer_poll_expired(&clock, NET_ARP_TIMEOUT_MS)) {
         size_t length = 0U;
         if (!poll_frame(&length)) {
             return false;
@@ -831,12 +785,12 @@ static size_t build_dhcp(uint8_t *packet, size_t capacity, uint32_t xid,
 
 static bool wait_dhcp(uint32_t xid, uint8_t wanted_type,
                       struct dhcp_offer *offer) {
-    struct net_clock clock;
+    struct timer_poll_clock clock;
 
-    if ((offer == NULL) || !net_clock_start(&clock)) {
+    if ((offer == NULL) || !timer_poll_start(&clock)) {
         return false;
     }
-    while (!net_clock_expired(&clock, NET_DHCP_TIMEOUT_MS)) {
+    while (!timer_poll_expired(&clock, NET_DHCP_TIMEOUT_MS)) {
         struct net_udp_view udp;
         struct dhcp_offer candidate;
         size_t length = 0U;
@@ -1035,7 +989,7 @@ static bool resolve_dns(const char *host, size_t host_length,
     size_t query_length;
     uint16_t id;
     uint16_t source_port;
-    struct net_clock clock;
+    struct timer_poll_clock clock;
 
     if ((config.dns == 0U) || (address == NULL) ||
         !resolve_mac(config.dns, destination_mac)) {
@@ -1063,10 +1017,10 @@ static bool resolve_dns(const char *host, size_t host_length,
                   source_port, NET_DNS_PORT, query, query_length)) {
         return false;
     }
-    if (!net_clock_start(&clock)) {
+    if (!timer_poll_start(&clock)) {
         return false;
     }
-    while (!net_clock_expired(&clock, NET_DNS_TIMEOUT_MS)) {
+    while (!timer_poll_expired(&clock, NET_DNS_TIMEOUT_MS)) {
         struct net_udp_view udp;
         size_t length = 0U;
         if (!poll_frame(&length)) {
@@ -1138,7 +1092,7 @@ static bool ping_once(uint32_t peer, uint16_t sequence, uint32_t *rtt_ms) {
     uint8_t *ip = &transmit_buffer[NET_ETH_HEADER];
     uint8_t *icmp = &ip[NET_IPV4_HEADER];
     const uint16_t identifier = 0xb052U;
-    struct net_clock clock;
+    struct timer_poll_clock clock;
     size_t index;
 
     if ((rtt_ms == NULL) || !resolve_mac(peer, destination_mac)) {
@@ -1156,15 +1110,17 @@ static bool ping_once(uint32_t peer, uint16_t sequence, uint32_t *rtt_ms) {
     }
     write_be16(&icmp[2], net_checksum(icmp,
         NET_ICMP_HEADER + NET_ICMP_PAYLOAD));
-    if (!net_clock_start(&clock)) {
-        return false;
-    }
     if (!e1000_send(transmit_buffer,
                     NET_ETH_HEADER + NET_IPV4_HEADER +
                     NET_ICMP_HEADER + NET_ICMP_PAYLOAD)) {
         return false;
     }
-    while (!net_clock_expired(&clock, NET_PING_TIMEOUT_MS)) {
+    /* Begin the response wait after the bounded transmit completes, so a
+     * slow TX cannot hide multiple PIT reloads before our first sample. */
+    if (!timer_poll_start(&clock)) {
+        return false;
+    }
+    while (!timer_poll_expired(&clock, NET_PING_TIMEOUT_MS)) {
         size_t length = 0U;
         if (!poll_frame(&length)) {
             return false;
@@ -1172,12 +1128,15 @@ static bool ping_once(uint32_t peer, uint16_t sequence, uint32_t *rtt_ms) {
         if ((length != 0U) &&
             parse_icmp_reply(frame_buffer, length, peer,
                              identifier, sequence)) {
-            *rtt_ms = net_clock_elapsed_ms(&clock);
+            *rtt_ms = timer_poll_elapsed_ms(&clock);
             if (*rtt_ms == UINT32_MAX) {
                 return false;
             }
             return true;
         }
+    }
+    if (!clock.valid) {
+        return false;
     }
     *rtt_ms = NET_RTT_TIMEOUT;
     return true;
@@ -1201,9 +1160,9 @@ static enum net_result initialize_network(void) {
         return NET_RESULT_DRIVER_ERROR;
     }
     if (!nic_info.link_up) {
-        struct net_clock clock;
-        if (net_clock_start(&clock)) {
-            while (!net_clock_expired(&clock, 1000U)) {
+        struct timer_poll_clock clock;
+        if (timer_poll_start(&clock)) {
+            while (!timer_poll_expired(&clock, 1000U)) {
                 (void)e1000_get_info(&nic_info);
                 if (nic_info.link_up) {
                     break;

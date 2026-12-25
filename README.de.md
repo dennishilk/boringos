@@ -13,7 +13,8 @@ Es ist **kein Linux**, **kein BSD** und verwendet keinen Kernel eines anderen Be
 
 ```text
 BoringKernel 0.0.62-dev
-M68: physischer 1920x1080-Desktop + begrenzte Display-Damage-Regionen
+M69: native Netzwerkbasis (QEMU-getestet, physische NIC offen)
+M68: physischer 1920x1080-Desktop + begrenzte Display-Damage-Regionen (physische Basis)
 ```
 
 Die aktuelle physische Grundlage ist auf der echten Workstation **Cthulhu** bewiesen. BoringOS bootet sein natives schreibbares USB-System, verwaltet die relevanten xHCI-Controller unabhängig, enumeriert den echten Genesys-Logic-USB-Hub, nimmt die daran angeschlossene ROCCAT-Maus über den nativen xHCI-/HID-Pfad an, hält die direkte Holtek-USB-Tastatur funktionsfähig und betreibt den nativen BoringWM-Desktop mit BoringTerminal, BoringEdit und BoringFiles.
@@ -184,6 +185,18 @@ Der Cursor-Fast-Path präsentiert höchstens die geclippten alten/neuen 6x12-Cur
 
 Es gibt noch keinen nativen AMD-/NVIDIA-/Intel-Modesetting- oder Beschleunigungstreiber. Der bewiesene 1920x1080-Modus ist ein Firmware-/Limine-Framebuffer mit Software-Komposition; native Ultrawide-Auflösung und GPU-Beschleunigung sind spätere Arbeit.
 
+## Natives Netzwerk (M69)
+
+Der aktuelle Entwicklungsstand enthält einen E1000-Polling-Treiber, DHCP, ARP,
+IPv4, ICMP und einen begrenzten DNS-A-Record-Abfragepfad. Das native `ping` der
+Shell ist in QEMU gegen das virtuelle Gateway getestet, einschließlich eines
+nicht erreichbaren ARP-Ziels, erneuter erfolgreicher Kommunikation nach dem
+Fehler und eines isolierten Links ohne DHCP. Die Zeitgrenzen nutzen den
+vorhandenen PIT-Zähler unabhängig von Interrupts während des Systemaufrufs.
+Details: [M69-Netzwerkvertrag](docs/m69-networking.md). DNS durchgängig und
+physisches Ethernet sind noch nicht bestätigt; TCP, allgemeine Sockets und
+Webzugriff sind nicht implementiert. Die physische M68-Referenz bleibt erhalten.
+
 ## Aktuelle Grenzen
 
 - gehaltenes Tastatur-Typematic/Key-Repeat auf der physischen USB-Tastatur ist weiterhin ungelöst und bewusst für späteres Input-Polish geparkt;
@@ -191,7 +204,7 @@ Es gibt noch keinen nativen AMD-/NVIDIA-/Intel-Modesetting- oder Beschleunigungs
 - der physisch getestete höhere Framebuffer ist 1920x1080; natives 3440x1440 wurde nicht versucht;
 - mehrere Fenster bei 1920x1080 zu öffnen, kann noch spürbar aufwendig sein;
 - die vollständige praktische Nutzung der installierten 32 GiB auf Cthulhu ist noch zukünftige Arbeit;
-- noch kein Netzwerk, Audio, NVMe, SMP-Runtime oder nativer GPU-Treiber.
+- M69-E1000-Netzwerk bisher nur QEMU-getestet; physische NIC-Abnahme, TCP, Audio, NVMe, SMP-Runtime und native GPU-Treiber stehen noch aus.
 
 Das sind Implementierungsgrenzen und keine als Support verkleideten Versprechen.
 
@@ -208,7 +221,7 @@ breitere Software-Grafik / Damage / Present; natives Ultrawide später
     ↓
 die vollen 32 GiB RAM physisch sinnvoll nutzen
     ↓
-Networking / NVMe / Audio / SMP
+M69-Netzwerkbasis (QEMU) → weiterer Netzwerkausbau / NVMe / Audio / SMP
     ↓
 irgendwann: eigener AMD-Grafiktreiber
 

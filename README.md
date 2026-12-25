@@ -13,7 +13,8 @@ It is **not Linux**, **not BSD**, and does not use another operating-system kern
 
 ```text
 BoringKernel 0.0.62-dev
-M68 1920x1080 physical desktop + bounded display damage
+M69 native networking foundation (QEMU tested, physical NIC pending)
+M68 1920x1080 physical desktop + bounded display damage (physical baseline)
 ```
 
 The current physical foundation is proven on the real **Cthulhu** workstation. BoringOS boots its native writable USB system, owns the relevant xHCI controllers independently, enumerates the real Genesys Logic USB hub, accepts the downstream ROCCAT mouse through the native xHCI/HID path, keeps the direct Holtek USB keyboard working, and runs the native BoringWM desktop with BoringTerminal, BoringEdit and BoringFiles.
@@ -184,6 +185,17 @@ The cursor fast path presents at most the clipped old/new 6x12 cursor rectangles
 
 There is no native AMD/NVIDIA/Intel modesetting or acceleration driver yet. The proven 1920x1080 mode is a firmware/Limine framebuffer request, with software composition; native ultrawide and GPU acceleration remain future work.
 
+## Native networking (M69)
+
+The current development line includes an E1000 polling driver, DHCP, ARP, IPv4,
+ICMP and a bounded DNS A-record lookup path. The native shell's `ping` is
+QEMU-tested against the virtual gateway, including an unreachable ARP peer,
+recovery after failure and an isolated link without DHCP. Timeouts use the
+existing PIT counter without relying on interrupts during a syscall. See
+[the M69 networking contract](docs/m69-networking.md). DNS end-to-end and
+physical Ethernet support remain unverified; TCP, generic sockets and web
+access are not implemented. The M68 physical reference remains unchanged.
+
 ## Current boundaries
 
 - held-key typematic repeat on the physical USB keyboard is still unresolved and intentionally parked for later input polish;
@@ -191,7 +203,7 @@ There is no native AMD/NVIDIA/Intel modesetting or acceleration driver yet. The 
 - the physically tested higher framebuffer is 1920x1080; native 3440x1440 was not attempted;
 - opening multiple windows at 1920x1080 can still be noticeably demanding;
 - full practical use of Cthulhu's installed 32 GiB is still future work;
-- no networking, audio, NVMe, SMP runtime or native GPU driver yet.
+- M69 E1000 networking is QEMU-tested only; no physical NIC acceptance, TCP, audio, NVMe, SMP runtime or native GPU driver yet.
 
 These are implementation boundaries, not promises disguised as support.
 
@@ -208,7 +220,7 @@ broader software graphics / damage / present; native ultrawide later
     ↓
 make useful physical use of the full 32 GiB RAM
     ↓
-networking / NVMe / audio / SMP
+M69 networking foundation (QEMU) → further networking / NVMe / audio / SMP
     ↓
 eventually: native AMD graphics driver
 

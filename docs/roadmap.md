@@ -1895,3 +1895,25 @@ SHA256 84dfb521c2359364ba2f3f78718b686638d81f3d07f35050f32e5a2f91bd0c61
 Exact-head acceptance before the physical boot included the focused M64 topology workflow and the inherited 28/28 exact-head gate at the same runtime commit.
 
 The next observed input polish is held-key typematic/repeat on the USB keyboard path. Backspace currently performs one deletion per physical press instead of repeating while held. After that small input polish, the roadmap returns to better GOP resolution, faster software presentation, more practical use of Cthulhu's 32 GiB and eventually native AMD graphics support.
+
+
+## Milestone 68: higher GOP and bounded desktop damage — physically proven baseline
+
+The accepted Cthulhu 1920x1080 reference is
+`7a9594508bc02b6a5c8d5d13c2ed5c858c9cb54e` (2026-09-16); the older 800x600
+fallback is retained. The M68 merge keeps client/layout damage bounded and
+preserves the physical mouse/focus guarantees. Later software optimization
+and subsequent M69 commits require their own physical evidence. See
+[M68 audit](m68-safe-higher-gop-audit.md).
+
+## Milestone 69: native defensive networking — QEMU foundation, physical pending
+
+M69 adds a bounded E1000 driver and IPv4/DHCP/ARP/ICMP/DNS foundations to
+native `ping`. The December 25, 2026 follow-up fixes silent-peer waits by
+using the existing PIT counter independently of IRQ delivery, with host
+clock arithmetic and positive/negative QEMU network regression gates. A
+nonresponding ARP peer and missing DHCP server return control to the shell.
+The actual physical NIC identity/acceptance remains pending; DNS end-to-end,
+TCP/UDP userspace interfaces and web access are subsequent work. See the
+[M69 networking contract](m69-networking.md). This does not replace the
+previous physical freezes.
