@@ -121,3 +121,30 @@ ping google.de
 ```
 
 A successful QEMU test is not a substitute for physical Cthulhu evidence.
+
+## CI serial-capture compatibility (2026-12-25)
+
+After the explicit guest ISA correction, 26 of 27 workflows passed. The M69
+Ubuntu 26.04 run (including its single retry) reached `boring-shell ready` but
+waited indefinitely for the first prompt. It did not reach a `ping` command.
+The exact distribution GCC 15.2.0 and QEMU 10.2.1 packages passed the unchanged
+network acceptance locally when the host drain used GNU coreutils.
+
+The host test had relied on `stdbuf -o0 tr -d '\r'`. With Ubuntu's
+uutils/Rust `tr` 0.10.0, a small newline-terminated chunk is visible, but a
+subsequent prompt without a newline remains buffered until EOF even under GNU
+`stdbuf -o0`. This is a host capture mismatch, not a missing guest prompt.
+The acceptance now uses a small Python byte-stream drain: read available bytes,
+remove CR as before, and write immediately without line or block buffering.
+An independent host regression verifies that a non-newline prompt arrives while
+the input stays open, plus CR filtering and EOF behavior. The guest CPU, kernel,
+network devices, positive/negative ping conditions, and deadlines remain
+unchanged. No physical-hardware performance claim follows from this fix.
+
+Red/green reproduction used Ubuntu GCC `15.2.0-16ubuntu1`, Ubuntu QEMU
+`10.2.1+ds-1ubuntu3.4` and Rust `tr` `0.10.0`: the old drain stopped exactly
+after `fd-write: pid 2 fd 1 bytes 23`, matching CI, while the new drain passed
+the complete acceptance with the **same ISO** (SHA-256
+`4711d3c36c36e89d173181b9db07595c18251b53e24292e97eaa405ef4a0655c`).
+The unreachable ARP peer returned after 1579 ms and the isolated no-DHCP case
+after 3110 ms on that local run; another gateway ping and shell command passed.

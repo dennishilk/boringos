@@ -75,6 +75,8 @@ wait_for_prompt() {
 gcc --version
 gcc -Q --help=target | grep -E -- '-march=|-mtune='
 "${QEMU}" --version
+tr --version | head -n 1
+python3 "${ROOT}/tests/serial-drain-host-test.py"
 make -C "${ROOT}" TEST_MODE=m69-network
 
 start_vm() {
@@ -83,7 +85,9 @@ start_vm() {
     mkfifo "${SERIAL_IN}" "${SERIAL_OUT}"
     exec 3<> "${SERIAL_IN}"
     SERIAL_FD_OPEN=1
-    stdbuf -o0 tr -d '\r' < "${SERIAL_OUT}" > "${LOG}" &
+    # Do not rely on stdbuf changing tr's internal buffering (Rust tr may
+    # withhold a prompt until newline/EOF). Preserve the real byte stream.
+    python3 "${ROOT}/tests/serial-drain.py" < "${SERIAL_OUT}" > "${LOG}" &
     CAT_PID=$!
 
     "${QEMU}" \
