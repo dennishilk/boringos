@@ -93,7 +93,11 @@ def run():
                         "smbios-host-test"], cwd=ROOT, stdout=log,
                        stderr=subprocess.STDOUT, check=True)
 
+    # QEMU machine-version defaults differ (e.g. q35 on QEMU 10 can
+    # publish SMBIOS 2.x). Keep the default boot witness, and explicitly
+    # request both entry-point formats for the parser coverage contract.
     default = run_vm("default-q35", "q35", ())
+    smbios3 = run_vm("q35-smbios3", "q35,smbios-entry-point-type=64", ())
     varied_args = (
         "type=0,vendor=BoringFirmware45,version=BFW-45",
         "type=1,manufacturer=BoringSystems45,product=Platform-45",
@@ -110,13 +114,16 @@ def run():
         "board_product": "Board-45",
     }
     assert varied["identity"] == expected
-    assert default["entry_bits"] == 64 and varied["entry_bits"] == 32
+    assert smbios3["entry_bits"] == 64 and varied["entry_bits"] == 32
     assert default["identity"]["firmware_vendor"] != expected["firmware_vendor"]
     assert default["identity"]["system_product"] != expected["system_product"]
     assert default["machine"] != varied["machine"]
+    assert smbios3["machine"] != varied["machine"]
+    assert smbios3["identity"]["firmware_vendor"] != expected["firmware_vendor"]
+    assert smbios3["identity"]["system_product"] != expected["system_product"]
 
     (OUT / "guest-platform-identity.json").write_text(
-        json.dumps((default, varied), indent=2) + "\n")
+        json.dumps((default, smbios3, varied), indent=2) + "\n")
     manifest = {
         str(path.relative_to(OUT)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(OUT.iterdir()) if path.is_file()
@@ -126,7 +133,7 @@ def run():
     (OUT / "SHA256SUMS.json").write_text(
         json.dumps(manifest, indent=2) + "\n")
     (OUT / "SUCCESS.txt").write_text(
-        "M45 actual SMBIOS identity SUCCESS: default q35 and varied pc "
+        "M45 actual SMBIOS identity SUCCESS: default q35, explicit SMBIOS 3 and varied pc "
         "firmware tables, bounded parser, complete normal boots.\n")
     print("M45 actual guest SMBIOS platform identity SUCCESS")
 

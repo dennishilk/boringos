@@ -70,6 +70,11 @@ wait_for_prompt() {
     fail_dump "timed out waiting for prompt ${target}"
 }
 
+# Preserve actual toolchain defaults in CI evidence; guest Makefile flags
+# override these, including on hosts whose default target is x86-64-v3.
+gcc --version
+gcc -Q --help=target | grep -E -- '-march=|-mtune='
+"${QEMU}" --version
 make -C "${ROOT}" TEST_MODE=m69-network
 
 start_vm() {

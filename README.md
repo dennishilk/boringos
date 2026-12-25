@@ -233,6 +233,10 @@ The detailed historical record is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Build and test
 
+The freestanding guest explicitly targets baseline x86-64, independently of
+the host compiler's default architecture. Clean the build when switching
+toolchains; see [the guest target and CI diagnosis](docs/guest-build-target.md).
+
 The build uses GCC/binutils as a freestanding x86_64 toolchain and a pinned Limine release.
 
 ```sh

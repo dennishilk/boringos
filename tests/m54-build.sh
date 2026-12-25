@@ -17,7 +17,7 @@ make TEST_MODE=m36-desktop \
 mkdir -p build/user/boring-init-desktop
 cc -Iuser/runtime/include -Ikernel/include -std=c11 -ffreestanding \
    -fno-stack-protector -fno-pic -fno-pie -fno-builtin \
-   -fno-asynchronous-unwind-tables -fno-unwind-tables -m64 -mno-red-zone \
+   -fno-asynchronous-unwind-tables -fno-unwind-tables -m64 -march=x86-64 -mtune=generic -mno-red-zone \
    -mno-80387 -mno-mmx -mno-sse -mno-sse2 -O2 \
    -Wall -Wextra -Wpedantic -Werror -Wconversion -Wshadow \
    -Wstrict-prototypes -Wmissing-prototypes \

@@ -475,7 +475,7 @@ for name, value in (
 compile_flags = [
     "-Ikernel/include", "-Ilibs/boringfs/include", "-DBORING_TEST_MODE=22",
     "-std=c11", "-ffreestanding", "-fno-stack-protector", "-fno-pic",
-    "-fno-pie", "-fno-builtin", "-m64", "-mno-red-zone", "-O2",
+    "-fno-pie", "-fno-builtin", "-m64", "-march=x86-64", "-mtune=generic", "-mno-red-zone", "-O2",
     "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wconversion",
     "-Wshadow", "-Wstrict-prototypes", "-Wmissing-prototypes",
 ]

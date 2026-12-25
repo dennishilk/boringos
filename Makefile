@@ -283,16 +283,20 @@ LIMINE_DIR := $(BUILD_DIR)/deps/limine-binary
 LIMINE_SHA256 := 4c760c09c53560d859b362319a3dc63b79cca3d47f35d69ab0106a13b8057055
 LIMINE_URL := https://github.com/Limine-Bootloader/Limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz
 
+# Guest binaries must match the boot CPU contract, not the host compiler's
+# configured default (some host toolchains target x86-64-v3 by default).
+GUEST_ARCH_FLAGS := -march=x86-64 -mtune=generic
+
 CPPFLAGS := -Ikernel/include -Ilibs/boringfs/include -DBORING_TEST_MODE=$(TEST_MODE_VALUE) $(TEST_CPPFLAGS)
 CFLAGS := -std=c11 -ffreestanding -fno-stack-protector -fno-pic -fno-pie \
-	-m64 -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
+	-m64 $(GUEST_ARCH_FLAGS) -mno-80387 -mno-mmx -mno-sse -mno-sse2 \
 	-mno-red-zone -mcmodel=kernel -O2 -g \
 	-Wall -Wextra -Wpedantic -Werror \
 	-Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes
-ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 -mno-red-zone -mcmodel=kernel
+ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 $(GUEST_ARCH_FLAGS) -mno-red-zone -mcmodel=kernel
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T kernel/linker/x86_64.ld
 ELF_USER_CPPFLAGS := -Ikernel/include
-USER_ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 -mno-red-zone
+USER_ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 $(GUEST_ARCH_FLAGS) -mno-red-zone
 USER_LDFLAGS := -nostdlib -static --build-id=none -z max-page-size=0x1000 \
 	-T user/elf-smoke/linker.ld
 RUNTIME_USER_CPPFLAGS := -Iuser/runtime/include -Ikernel/include
@@ -301,10 +305,10 @@ RUNTIME_USER_CPPFLAGS += -DBORING_BOUNDED_DESKTOP_ACCEPTANCE=1
 endif
 RUNTIME_USER_CFLAGS := -std=c11 -ffreestanding -fno-stack-protector \
 	-fno-pic -fno-pie -fno-builtin -fno-asynchronous-unwind-tables \
-	-fno-unwind-tables -m64 -mno-red-zone -mno-80387 -mno-mmx \
+	-fno-unwind-tables -m64 $(GUEST_ARCH_FLAGS) -mno-red-zone -mno-80387 -mno-mmx \
 	-mno-sse -mno-sse2 -O2 -Wall -Wextra -Wpedantic -Werror \
 	-Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes
-RUNTIME_USER_ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 -mno-red-zone
+RUNTIME_USER_ASFLAGS := -ffreestanding -fno-pic -fno-pie -m64 $(GUEST_ARCH_FLAGS) -mno-red-zone
 RUNTIME_LDFLAGS := -nostdlib -static --build-id=none -z max-page-size=0x1000 \
 	-T user/runtime-smoke/linker.ld
 RUNTIME_USER_CPPFLAGS_STAMP := $(USER_BUILD_DIR)/.cppflags

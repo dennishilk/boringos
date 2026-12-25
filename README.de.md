@@ -234,6 +234,10 @@ Die detaillierte historische Aufzeichnung liegt in [docs/roadmap.md](docs/roadma
 
 ## Bauen und testen
 
+Der freestanding Guest zielt ausdrücklich auf x86-64-Basis, unabhängig vom
+Default des Host-Compilers. Beim Toolchain-Wechsel den Build bereinigen; siehe
+[Zielarchitektur und CI-Diagnose](docs/guest-build-target.md).
+
 Der Build verwendet GCC/binutils als freestanding x86_64-Toolchain und eine fest gepinnte Limine-Version.
 
 ```sh

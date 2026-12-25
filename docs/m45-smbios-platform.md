@@ -82,3 +82,19 @@ Evidence artifact: `boringos-m45-smbios-reference`, artifact ID
 `222e1853781abd6c4656a3aa5aafdb7b590e7b5d48943b378760b5365cca89cc`.
 This separate closeout changes only documentation and active version witnesses.
 Exact-head closeout CI and guarded merge remain required.
+
+## Runner compatibility update (2026-12-25)
+
+QEMU 10.0.13 on the December cloud environment publishes an SMBIOS 2.x/32-bit
+entry for the unqualified q35 machine, whereas the historical acceptance
+obtained a 3.x/64-bit entry by default. Both guests booted and their real table
+contents were valid, but the default-width assertion alone failed.
+
+The acceptance now retains the original unqualified q35 boot/identity scenario
+and adds an explicit `q35,smbios-entry-point-type=64` scenario. The varied PC
+scenario still explicitly requests 32-bit SMBIOS and must match all six supplied
+identity fields. The 64/32-bit width assertions remain mandatory. All three
+scenarios passed locally with the explicit x86-64 guest build target, including
+128 MiB memory validation and the existing full normal-boot witness. This
+expands coverage instead of treating a machine-version default as a kernel
+failure; it is not a new physical acceptance.
