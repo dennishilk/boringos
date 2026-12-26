@@ -1,0 +1,53 @@
+name: BoringOS Live ISO
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact event head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install build and UEFI QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils curl xorriso qemu-system-x86 ovmf
+      - name: Prove module, block and BoringFS safety contracts
+        run: make boringfs-vfs-host-test
+      - name: Build self-contained ISO
+        run: make -j2 iso-live
+      - name: Boot exact ISO twice as UEFI USB and verify unmodified media
+        run: python3 tests/live-iso-qemu.py
+      - name: Prepare successful artifact and tested commit metadata
+        run: |
+          cd build
+          sha256sum -c BoringOS-Live.iso.sha256
+          grep -Fx "commit=$(git rev-parse HEAD)" BoringOS-Live-build-info.txt
+          grep -Fx 'source_tree=clean' BoringOS-Live-build-info.txt
+          mkdir -p live-artifact
+          cp BoringOS-Live.iso live-artifact/
+          cp BoringOS-Live.iso.sha256 live-artifact/SHA256SUMS
+          sed '/^boot_validation=/d' BoringOS-Live-build-info.txt > live-artifact/BUILD-INFO.txt
+          printf 'boot_validation=PASS\n' >> live-artifact/BUILD-INFO.txt
+          cat live-acceptance/proof.txt >> live-artifact/BUILD-INFO.txt
+          cp live-acceptance/first-boot/terminal.txt live-artifact/first-boot-terminal.txt
+          cp live-acceptance/second-boot/terminal.txt live-artifact/second-boot-terminal.txt
+          cp live-acceptance/first-boot/apps.ppm live-artifact/native-desktop-qemu.ppm
+          cp live-acceptance/second-boot/terminal.ppm live-artifact/fresh-root-qemu.ppm
+      - name: Upload successful Live ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoringOS-Live-${{ github.event.pull_request.head.sha || github.sha }}
+          path: build/live-artifact/
+          if-no-files-found: error
+          retention-days: 28

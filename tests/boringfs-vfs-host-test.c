@@ -2,6 +2,8 @@
 #include <boring/boringfs.h>
 #include <boring/boringfs_vfs.h>
 #include <boring/heap.h>
+#include <boring/ram_block.h>
+#include <boring/live_root.h>
 #include <boring/vfs.h>
 
 #include <stdbool.h>
@@ -496,6 +498,159 @@ static void check_read_only_contract(void) {
     }
 }
 
+static void check_live_module_contract(void) {
+    uint8_t init_bytes[512U] = {0};
+    struct boring_limine_file init = {
+        .address = init_bytes, .size = sizeof(init_bytes),
+        .path = LIVE_INIT_PATH, .string = LIVE_INIT_TAG
+    };
+    struct boring_limine_file root = {
+        .address = fixture, .size = TEST_BYTES,
+        .path = LIVE_ROOT_PATH, .string = LIVE_ROOT_TAG
+    };
+    struct boring_limine_file *files[3U] = {&init, &root, &root};
+    struct boring_limine_module_response response = {.module_count = 2ULL,
+                                                    .modules = files};
+    struct live_root_modules modules;
+    check(live_root_find_modules(&response, &modules) &&
+          modules.init == init_bytes && modules.root == fixture &&
+          modules.init_size == sizeof(init_bytes) && modules.root_size == TEST_BYTES,
+          "live root accepts exact independent boot modules");
+    files[0] = &root; files[1] = &init;
+    check(live_root_find_modules(&response, &modules),
+          "live root does not depend on boot module order");
+    response.module_count = 1ULL;
+    check(!live_root_find_modules(&response, &modules) &&
+          modules.init == NULL && modules.root == NULL,
+          "live root fails closed without both modules");
+    response.module_count = 3ULL;
+    check(!live_root_find_modules(&response, &modules), "extra boot module rejected");
+    response.module_count = 2ULL;
+    files[1] = &root;
+    check(!live_root_find_modules(&response, &modules), "duplicate root rejected");
+    files[1] = &init;
+    root.string = "boringos-persistent-root";
+    check(!live_root_find_modules(&response, &modules), "wrong root tag rejected");
+    root.string = LIVE_ROOT_TAG;
+    root.path = "/boot/other.bfs";
+    check(!live_root_find_modules(&response, &modules), "wrong root path rejected");
+    root.path = LIVE_ROOT_PATH;
+    root.size = TEST_BYTES - 1U;
+    check(!live_root_find_modules(&response, &modules), "unaligned root rejected");
+    root.size = RAM_BLOCK_MAX_BYTES + 512ULL;
+    check(!live_root_find_modules(&response, &modules), "oversized root rejected");
+    root.size = TEST_BYTES;
+    init.address = fixture;
+    check(!live_root_find_modules(&response, &modules), "overlapping modules rejected");
+    init.address = init_bytes;
+    root.address = NULL;
+    check(!live_root_find_modules(&response, &modules), "missing root address rejected");
+    root.address = (void *)(uintptr_t)(UINTPTR_MAX - 100U);
+    check(!live_root_find_modules(&response, &modules), "wrapping module address rejected");
+}
+
+static void check_ram_root(void) {
+    static uint8_t seed_snapshot[TEST_BYTES];
+    static uint8_t guarded[TEST_BYTES + 2U];
+    static struct ram_block ram;
+    struct ram_block duplicate = {0};
+    struct boringfs_vfs *boringfs = NULL;
+    struct boringfs_validation_error error;
+    struct vfs_filesystem *filesystem;
+    struct vfs_node *file;
+    struct vfs_node *lookup = NULL;
+    uint8_t sectors[2U * RAM_BLOCK_SECTOR_SIZE];
+    const uint8_t *seed = fixture;
+    uint8_t *storage = guarded + 1U;
+    size_t transferred = 0U;
+    char text[32];
+
+    memcpy(seed_snapshot, seed, TEST_BYTES);
+    memset(guarded, 0xA5, sizeof(guarded));
+    block_device_init();
+    check(ram_block_register(&ram, seed, 0U, storage, 0U) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM rejects empty image");
+    check(ram_block_register(&ram, seed, TEST_BYTES - 1U,
+          storage, TEST_BYTES - 1U) == BLOCK_DEVICE_RESULT_INVALID_ARGUMENT,
+          "RAM rejects non-sector-aligned image");
+    check(ram_block_register(&ram, seed, TEST_BYTES, storage,
+          TEST_BYTES - RAM_BLOCK_SECTOR_SIZE) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM rejects size mismatch");
+    check(ram_block_register(&ram, seed, TEST_BYTES, fixture, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM rejects aliasing seed");
+    check(ram_block_register(&ram, guarded, TEST_BYTES, storage, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM rejects partial overlap");
+    check(ram_block_register(&ram, seed, RAM_BLOCK_MAX_BYTES + 512U,
+          storage, RAM_BLOCK_MAX_BYTES + 512U) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM rejects oversized image");
+    check(block_device_count() == 0U && storage[0] == 0xA5U,
+          "invalid RAM image does not register or copy");
+    check(ram_block_register(&ram, seed, TEST_BYTES, storage, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_OK, "RAM root registers");
+    check(block_device_count() == 1U && block_device_find(RAM_BLOCK_NAME) ==
+          &ram.device && ram.device.block_count == TEST_SECTORS &&
+          !ram.device.read_only, "RAM root geometry and registry identity");
+    check(memcmp(seed, storage, TEST_BYTES) == 0,
+          "RAM root exact initial seed copy");
+    check(ram_block_register(&ram, seed, TEST_BYTES, storage, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_ALREADY_REGISTERED, "RAM rejects re-registration");
+    check(ram_block_register(&duplicate, seed, TEST_BYTES, storage, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_ALREADY_REGISTERED, "RAM rejects duplicate name");
+    check(block_device_read(&ram.device, TEST_SECTORS - 2ULL, 2U, sectors) ==
+          BLOCK_DEVICE_RESULT_OK &&
+          memcmp(sectors, seed + TEST_BYTES - sizeof(sectors), sizeof(sectors)) == 0,
+          "RAM final multi-sector read");
+    check(block_device_write(&ram.device, TEST_SECTORS - 1ULL, 2U, sectors) ==
+          BLOCK_DEVICE_RESULT_OUT_OF_RANGE, "RAM rejects end-crossing write");
+    check(ram.device.ops->write(ram.device.context, UINT64_MAX, 1U, sectors) ==
+          BLOCK_DEVICE_RESULT_OUT_OF_RANGE, "RAM callback rejects overflowing LBA");
+    check(ram.device.ops->read(ram.device.context, 0ULL, 0U, sectors) ==
+          BLOCK_DEVICE_RESULT_OUT_OF_RANGE, "RAM callback rejects zero count");
+    check(ram.device.ops->write(ram.device.context, 0ULL, 1U, NULL) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM callback rejects NULL buffer");
+    check(ram.device.ops->read(ram.device.context, 0ULL, 1U, storage) ==
+          BLOCK_DEVICE_RESULT_INVALID_ARGUMENT, "RAM callback rejects overlapping I/O");
+    check(memcmp(seed, storage, TEST_BYTES) == 0,
+          "all rejected operations leave RAM seed copy untouched");
+
+    check(boringfs_vfs_create_writable(&ram.device, 201ULL, &boringfs, &error) ==
+          VFS_RESULT_OK, "real BoringFS writable RAM mount");
+    filesystem = boringfs_vfs_get_vfs(boringfs);
+    file = create_file(filesystem, "live-session.txt", VFS_RESULT_OK);
+    write_file(filesystem, file, "ephemeral", VFS_RESULT_OK);
+    check(filesystem->operations->read(filesystem, file, 0ULL, text, 9U,
+          &transferred) == VFS_RESULT_OK && transferred == 9U &&
+          memcmp(text, "ephemeral", 9U) == 0, "RAM file write/read round trip");
+    check(block_device_flush(&ram.device) == BLOCK_DEVICE_RESULT_OK,
+          "RAM flush reports completed in-memory writes");
+    check(memcmp(seed, seed_snapshot, TEST_BYTES) == 0 &&
+          memcmp(seed, storage, TEST_BYTES) != 0 &&
+          guarded[0] == 0xA5U && guarded[sizeof(guarded) - 1U] == 0xA5U,
+          "RAM file changes leave original seed and guard bytes unchanged");
+
+    /* Simulate a fresh boot; mount objects from the old session are abandoned,
+     * just as a reboot discards kernel memory. */
+    block_device_init();
+    check(ram_block_register(&ram, seed, TEST_BYTES, storage, TEST_BYTES) ==
+          BLOCK_DEVICE_RESULT_OK, "fresh boot recopies seed");
+    check(memcmp(seed, storage, TEST_BYTES) == 0,
+          "previous session's changes discarded");
+    boringfs = NULL;
+    check(boringfs_vfs_create_writable(&ram.device, 202ULL, &boringfs, &error) ==
+          VFS_RESULT_OK, "fresh RAM root remounts");
+    filesystem = boringfs_vfs_get_vfs(boringfs);
+    check(filesystem->operations->lookup(filesystem, filesystem->root,
+          "live-session.txt", sizeof("live-session.txt") - 1U, &lookup) ==
+          VFS_RESULT_NOT_FOUND && lookup == NULL,
+          "fresh session does not retain previous RAM file");
+    /* An aligned but structurally malformed seed must be rejected by BoringFS. */
+    memset(storage, 0, TEST_BYTES);
+    boringfs = NULL;
+    check(boringfs_vfs_create_writable(&ram.device, 203ULL, &boringfs, &error) !=
+          VFS_RESULT_OK && boringfs == NULL, "malformed RAM filesystem rejected");
+    (void)printf("RAM-root BoringFS volatile lifecycle: PASS\n");
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         (void)fprintf(stderr, "Usage: %s <valid-fixture>\n", argv[0]);
@@ -510,6 +665,8 @@ int main(int argc, char **argv) {
     check_failed_write_steps();
     check_failed_remove_steps();
     check_read_only_contract();
+    check_live_module_contract();
+    check_ram_root();
     (void)printf("BoringFS writable VFS host tests: %u checks PASS\n", checks);
     return EXIT_SUCCESS;
 }

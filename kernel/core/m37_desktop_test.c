@@ -27,6 +27,11 @@
 #include <boring/vfs.h>
 #include <boring/virtio_blk.h>
 #include <boring/vmm.h>
+#if defined(BORING_LIVE_ROOT)
+#include <boring/heap.h>
+#include <boring/live_root.h>
+#include <boring/ram_block.h>
+#endif
 #if defined(BORING_M57_AHCI_ROOT)
 #include <boring/ahci.h>
 #include <boring/ahci_block.h>
@@ -34,7 +39,7 @@
 #if defined(BORING_M54_USB_ONLY_DESKTOP)
 #include <boring/xhci.h>
 #include <boring/timer.h>
-#if defined(BORING_M66_USB_HUB_MOUSE)
+#if defined(BORING_M66_USB_HUB_MOUSE) || defined(BORING_LIVE_ROOT)
 #include <boring/xhci_mixed.h>
 #endif
 #endif
@@ -70,6 +75,10 @@ static void fail(const char *reason) {
     x86_64_halt_forever();
 }
 
+#if defined(BORING_LIVE_ROOT)
+static struct live_root_modules live_modules;
+static struct ram_block live_ram;
+#else
 static bool text_equals(const char *left, const char *right) {
     size_t index = 0U;
 
@@ -87,8 +96,19 @@ static bool text_equals(const char *left, const char *right) {
            (right[index] == '\0');
 }
 
+#endif
+
 static bool find_init_module(
     const struct boring_limine_module_response *response) {
+#if defined(BORING_LIVE_ROOT)
+    if (!live_root_find_modules(response, &live_modules)) {
+        serial_write_string("live-root: invalid or missing boot modules\n");
+        return false;
+    }
+    init_state.module = live_modules.init;
+    init_state.module_size = live_modules.init_size;
+    return true;
+#else
     const struct boring_limine_file *module;
 
     if ((response == NULL) || (response->module_count != 1ULL) ||
@@ -103,6 +123,7 @@ static bool find_init_module(
     init_state.module = (const uint8_t *)module->address;
     init_state.module_size = (size_t)module->size;
     return true;
+#endif
 }
 
 bool boring_display_test_process_exit_prepare(struct process *process) {
@@ -280,7 +301,7 @@ static bool input_hardware_init(void) {
         !xhci_address_connected(&state) ||
         !xhci_discover_descriptors(&state) ||
         !m54_enumerate_optional_hubs(&state) ||
-#if defined(BORING_M66_USB_HUB_MOUSE)
+#if defined(BORING_M66_USB_HUB_MOUSE) || defined(BORING_LIVE_ROOT)
         !xhci_configure_hid_devices_mixed(&state) ||
 #else
         !xhci_configure_hid_devices(&state) ||
@@ -322,7 +343,26 @@ static bool mount_root(struct vfs_path *root_out) {
     struct boringfs_validation_error validation_error;
 
     block_device_init();
-#if defined(BORING_M57_AHCI_ROOT)
+#if defined(BORING_LIVE_ROOT)
+    void *storage = kmalloc(live_modules.root_size);
+    if (storage == NULL) {
+        serial_write_string("live-root: RAM allocation failed\n");
+        return false;
+    }
+    if (ram_block_register(&live_ram, live_modules.root, live_modules.root_size,
+                           storage, live_modules.root_size) != BLOCK_DEVICE_RESULT_OK) {
+        (void)kfree(storage);
+        return false;
+    }
+    disk = block_device_find(RAM_BLOCK_NAME);
+    if ((block_device_count() != 1U) || (disk != &live_ram.device) ||
+        (boringfs_vfs_create_writable(disk, M37_BORINGFS_ID, &disk_boringfs,
+                                      &validation_error) != VFS_RESULT_OK)) {
+        serial_write_string("live-root: BoringFS mount failed; no disk fallback\n");
+        return false;
+    }
+    serial_write_string("live-root: writable RAM-only BoringFS; no physical block devices registered\n");
+#elif defined(BORING_M57_AHCI_ROOT)
     {
         struct ahci_state controller;
         struct ahci_block_stats stats;

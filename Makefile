@@ -237,6 +237,15 @@ BOOT_USER_NAME := boring-display.elf
 BOOT_EXTRA_USER_ELF := $(WM_ELF)
 BOOT_EXTRA_USER_NAME := boringwm.elf
 BOOT_LIMINE_CONF := limine-m36-desktop.conf
+else ifeq ($(TEST_MODE),live-desktop)
+TEST_MODE_VALUE := 5
+TEST_CPPFLAGS := -DBORING_M36_DESKTOP_ACCEPTANCE=1 -DBORING_M37_DESKTOP_ACCEPTANCE=1 -DBORING_M54_USB_ONLY_DESKTOP=1 -DBORING_LIVE_ROOT=1
+TEST_HARNESS_C := kernel/core/m37_desktop_test.c kernel/core/m37_desktop_test_adapter.c kernel/core/xhci_mixed.c kernel/arch/x86_64/xhci_mixed.c
+BOOT_USER_ELF := $(USER_BUILD_DIR)/boring-init-desktop.elf
+BOOT_USER_NAME := boring-init.elf
+BOOT_EXTRA_USER_ELF := $(BUILD_DIR)/live-root.bfs
+BOOT_EXTRA_USER_NAME := live-root.bfs
+BOOT_LIMINE_CONF := limine-live.conf
 else ifeq ($(TEST_MODE),m48-xhci)
 TEST_MODE_VALUE := 5
 TEST_HARNESS_C := kernel/core/xhci_test.c kernel/core/xhci_test_adapter.c
@@ -274,7 +283,7 @@ BOOT_EXTRA3_USER_ELF := $(USER_BUILD_DIR)/wm-client-b.elf
 BOOT_EXTRA4_USER_ELF := $(USER_BUILD_DIR)/wm-client-c.elf
 BOOT_LIMINE_CONF := limine-wm.conf
 else
-$(error unsupported TEST_MODE '$(TEST_MODE)'; use normal, divide, pagefault, ring3, syscall, elf, runtime, console, vfs, ramfs, init, shell, m69-network, block, virtio-block, boringfs-ro, boringfs-rw, persistent-root, m33-ipc, m34-display, m35-wm, m35-wm-death, m36-spawn, m36-desktop, m48-xhci, m64-multi-xhci, or m49-xhci-address)
+$(error unsupported TEST_MODE '$(TEST_MODE)'; use normal, divide, pagefault, ring3, syscall, elf, runtime, console, vfs, ramfs, init, shell, m69-network, block, virtio-block, boringfs-ro, boringfs-rw, persistent-root, m33-ipc, m34-display, m35-wm, m35-wm-death, m36-spawn, m36-desktop, m48-xhci, m64-multi-xhci, m49-xhci-address, or live-desktop)
 endif
 
 LIMINE_VERSION := 12.5.2
@@ -368,6 +377,8 @@ KERNEL_C_SOURCES := \
 	kernel/core/vfs.c \
 	kernel/core/ramfs.c \
 	kernel/core/block_device.c \
+	kernel/core/ram_block.c \
+	kernel/core/live_root.c \
 	kernel/core/ahci_block.c \
 	kernel/fs/boringfs_vfs.c \
 	libs/boringfs/codec.c \
@@ -418,6 +429,18 @@ MODE_STAMP := $(BUILD_DIR)/.test-mode
 .PHONY: all kernel user-elf user-runtime user-console user-init user-shell user-boringfetch user-cat user-input-test user-memory-test user-ipc-test user-m36-spawn user-boring-display user-display-clients elf-audit runtime-audit console-audit init-audit shell-audit boringfetch-audit cat-audit input-test-audit memory-test-audit ipc-test-audit display-audit shell-host-test fd-host-test pty-host-test framebuffer-host-test vmm-framebuffer-host-test boot-console-host-test input-host-test memory-host-test ipc-host-test display-host-test mouse-latency-host-test framebuffer-present-region-host-test mouse-latency-host-test-sanitized framebuffer-present-region-host-test-sanitized boringfs-host-test boringfs-vfs-host-test mkboringfs mkboringfs-test boringfsck boringfsck-test boringfs-fixture qemu-bundle run run-headless test clean distclean
 
 all: $(ISO)
+
+.PHONY: iso-live
+iso-live:
+	+sh scripts/build-live-iso.sh
+
+$(USER_BUILD_DIR)/boring-init-desktop/main.o: user/boring-init/desktop.c
+	@mkdir -p $(dir $@)
+	$(CC) $(RUNTIME_USER_CPPFLAGS) $(RUNTIME_USER_CFLAGS) -c $< -o $@
+
+$(USER_BUILD_DIR)/boring-init-desktop.elf: $(RUNTIME_COMMON_OBJECTS) $(IPC_RUNTIME_OBJECT) $(USER_BUILD_DIR)/boring-init-desktop/main.o user/boring-init/linker.ld
+	$(LD) -nostdlib -static --build-id=none -z max-page-size=0x1000 -T user/boring-init/linker.ld $(filter %.o,$^) -o $@
+
 
 kernel: $(KERNEL_ELF)
 
@@ -598,14 +621,15 @@ $(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll
 		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c -o $@
 
 $(BORINGFS_VFS_HOST_TEST): tests/boringfs-vfs-host-test.c \
-		kernel/fs/boringfs_vfs.c kernel/core/block_device.c \
+		kernel/fs/boringfs_vfs.c kernel/core/block_device.c kernel/core/ram_block.c kernel/core/live_root.c \
+		kernel/include/boring/ram_block.h kernel/include/boring/live_root.h \
 		kernel/include/boring/boringfs_vfs.h kernel/include/boring/block_device.h \
 		kernel/include/boring/vfs.h kernel/include/boring/heap.h \
 		$(BORINGFS_CODEC) $(BORINGFS_VALIDATE) $(BORINGFS_HEADER)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_CPPFLAGS) -Ikernel/include $(HOST_CFLAGS) \
 		tests/boringfs-vfs-host-test.c kernel/fs/boringfs_vfs.c \
-		kernel/core/block_device.c $(BORINGFS_CODEC) $(BORINGFS_VALIDATE) -o $@
+		kernel/core/block_device.c kernel/core/ram_block.c kernel/core/live_root.c $(BORINGFS_CODEC) $(BORINGFS_VALIDATE) -o $@
 
 $(SHELL_HOST_TEST): tests/shell-host-test.c user/boring-shell/main.c \
 		user/runtime/include/boring/runtime.h \
@@ -969,7 +993,7 @@ $(LIMINE_DIR)/limine: $(LIMINE_ARCHIVE)
 	tar -xzf $(LIMINE_ARCHIVE) -C $(BUILD_DIR)/deps
 	$(MAKE) -C $(LIMINE_DIR) CC="$(HOST_CC)"
 
-$(ISO): $(KERNEL_ELF) $(BOOT_USER_ELF) $(BOOT_EXTRA_USER_ELF) $(BOOT_EXTRA2_USER_ELF) $(BOOT_EXTRA3_USER_ELF) $(BOOT_EXTRA4_USER_ELF) $(LIMINE_DIR)/limine $(BOOT_LIMINE_CONF)
+$(ISO): $(KERNEL_ELF) $(BOOT_USER_ELF) $(BOOT_EXTRA_USER_ELF) $(BOOT_EXTRA2_USER_ELF) $(BOOT_EXTRA3_USER_ELF) $(BOOT_EXTRA4_USER_ELF) $(LIMINE_DIR)/limine $(BOOT_LIMINE_CONF) $(ISO_BUILD_INFO)
 	rm -rf $(ISO_ROOT)
 	mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/boot/user $(ISO_ROOT)/EFI/BOOT
 	cp $(KERNEL_ELF) $(ISO_ROOT)/boot/kernel.elf
@@ -981,6 +1005,7 @@ $(ISO): $(KERNEL_ELF) $(BOOT_USER_ELF) $(BOOT_EXTRA_USER_ELF) $(BOOT_EXTRA2_USER
 		cp $(BOOT_EXTRA2_USER_ELF) $(ISO_ROOT)/boot/user/$(BOOT_EXTRA2_USER_NAME); \
 	fi
 	cp $(BOOT_LIMINE_CONF) $(ISO_ROOT)/boot/limine/limine.conf
+	@if [ -n "$(ISO_BUILD_INFO)" ]; then cp "$(ISO_BUILD_INFO)" $(ISO_ROOT)/BUILD-INFO.txt; fi
 	@if [ -n "$(BOOT_EXTRA3_USER_ELF)" ]; then cp $(BOOT_EXTRA3_USER_ELF) $(ISO_ROOT)/boot/user/wm-client-b.elf; fi
 	@if [ -n "$(BOOT_EXTRA4_USER_ELF)" ]; then cp $(BOOT_EXTRA4_USER_ELF) $(ISO_ROOT)/boot/user/wm-client-c.elf; fi
 	cp $(LIMINE_DIR)/limine-bios.sys $(ISO_ROOT)/boot/limine/
