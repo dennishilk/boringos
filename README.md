@@ -13,7 +13,7 @@ It is **not Linux**, **not BSD**, and does not use another operating-system kern
 
 `make iso-live` builds `build/BoringOS-Live.iso` with the native BoringWM desktop, Terminal, Edit, Files, shell and the regular BoringFS programs embedded in the ISO. No separate root image or installation is required; the live root is copied into writable RAM and disappears at reboot. The live path does not register physical storage as writable block devices. The existing persistent USB build is unchanged.
 
-Verify `build/BoringOS-Live.iso.sha256` from the build directory. The dedicated QEMU acceptance and exact-commit build metadata are documented in [Live ISO](docs/live-iso.md), including dependencies for Arch Linux. Successful [Live ISO workflow runs](https://github.com/dennishilk/boringos/actions/workflows/live-iso.yml) provide expiring, sign-in-required artifacts only after dedicated host and UEFI USB QEMU checks; check the rest of the workflows for that commit separately. Physical hardware and Ventoy remain unconfirmed.
+Verify `build/BoringOS-Live.iso.sha256` from the build directory. The dedicated QEMU acceptance and exact-commit build metadata are documented in [Live ISO](docs/live-iso.md), including dependencies for Arch Linux. Successful [Live ISO workflow runs](https://github.com/dennishilk/boringos/actions/workflows/live-iso.yml) provide expiring, sign-in-required artifacts only after dedicated host and UEFI USB QEMU checks (including rejection of damaged modules with unchanged attached storage); check the rest of the workflows for that commit separately. Physical hardware and Ventoy remain unconfirmed.
 
 ## Current status
 

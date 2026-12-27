@@ -26,7 +26,7 @@ jobs:
         run: make boringfs-vfs-host-test
       - name: Build self-contained ISO
         run: make -j2 iso-live
-      - name: Boot exact ISO twice as UEFI USB and verify unmodified media
+      - name: Boot exact ISO twice, reject four damaged variants and verify unmodified media
         run: python3 tests/live-iso-qemu.py
       - name: Prepare successful artifact and tested commit metadata
         run: |
@@ -44,6 +44,9 @@ jobs:
           cp live-acceptance/second-boot/terminal.txt live-artifact/second-boot-terminal.txt
           cp live-acceptance/first-boot/apps.ppm live-artifact/native-desktop-qemu.ppm
           cp live-acceptance/second-boot/terminal.ppm live-artifact/fresh-root-qemu.ppm
+          for case in missing-root wrong-root-tag corrupt-root corrupt-init; do
+            cp "live-acceptance/$case/serial.log" "live-artifact/$case-serial.log"
+          done
       - name: Upload successful Live ISO
         uses: actions/upload-artifact@v4
         with:

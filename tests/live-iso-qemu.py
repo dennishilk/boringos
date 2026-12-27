@@ -25,7 +25,8 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_boot(label, usb, sata, virtio, write_session):
+def run_boot(label, usb, sata, virtio, write_session, rejection=None,
+             fallback_usb=None):
     case = OUT / label
     case.mkdir()
     variables = case / "vars.fd"
@@ -51,6 +52,11 @@ def run_boot(label, usb, sata, virtio, write_session):
         "-serial", f"file:{serial}", "-monitor", "none", "-qmp", "stdio",
         "-no-reboot", "-no-shutdown",
     ]
+    if fallback_usb is not None:
+        command += [
+            "-drive", f"if=none,id=fallback,format=raw,file={fallback_usb}",
+            "-device", "usb-storage,bus=xhci.0,port=4,drive=fallback,removable=on",
+        ]
     (case / "qemu-command.json").write_text(json.dumps(command, indent=2))
     with (case / "qemu.log").open("wb") as error:
         vm = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -63,7 +69,7 @@ def run_boot(label, usb, sata, virtio, write_session):
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 text = log()
-                if any(marker in text for marker in (
+                if rejection is None and any(marker in text for marker in (
                     "M37 desktop FAILED", "boring-init: FAILED", "Fatal exception",
                     "display: FAILED", "wm: FAILED", "live-root: BoringFS mount failed",
                     "live-root: invalid or missing boot modules",
@@ -115,6 +121,29 @@ def run_boot(label, usb, sata, virtio, write_session):
             if "QMP" not in message():
                 raise RuntimeError("No QMP greeting")
             qmp("qmp_capabilities")
+            if rejection is not None:
+                marker, halt, ram_may_mount = rejection
+                witness(marker)
+                witness(halt)
+                # A firmware error, generic crash or timeout is not a pass.
+                # Require the kernel's explicit rejection and halt, no fallback
+                # or userspace entry, even with valid writable disks present.
+                time.sleep(2)
+                text = log()
+                forbidden = (
+                    "Fatal exception", "boring-init: desktop session state RUNNING",
+                    "m37-desktop: PID 1 scheduler task ready", "m37-desktop: enter CPL3",
+                    "m61-root: writable BoringFS mounted from usb0", "m57-desktop:",
+                    "VirtIO block:", "AHCI:",
+                )
+                if not ram_may_mount:
+                    forbidden += ("live-root: writable RAM-only BoringFS",
+                                  "m37-desktop: real BoringFS root mounted")
+                if any(value in text for value in forbidden):
+                    raise RuntimeError(f"unsafe rejection path: {label}\n{text[-6000:]}")
+                if vm.poll() is not None or not qmp("query-status")["running"]:
+                    raise RuntimeError(f"guest did not remain halted: {label}")
+                return
             witness("live-root: writable RAM-only BoringFS; no physical block devices registered")
             witness("boring-init: desktop session state RUNNING")
             witness("wm: boring.wm Ring3 policy ready; no pixel mappings")
@@ -220,6 +249,77 @@ def run_boot(label, usb, sata, virtio, write_session):
                     vm.wait()
 
 
+def iso_extent(path, expected):
+    """Locate a single ISO9660 extent, verifying its bytes against build output."""
+    output = subprocess.check_output(
+        [os.environ.get("XORRISO", "xorriso"), "-indev", str(ISO),
+         "-find", path, "-exec", "report_lba", "--"],
+        text=True, stderr=subprocess.STDOUT)
+    records = re.findall(
+        r"^File data lba:\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*, '(.*)'$",
+        output, re.MULTILINE)
+    if len(records) != 1:
+        raise RuntimeError(f"expected a single ISO extent for {path}: {output}")
+    extent, lba, blocks, size, reported = records[0]
+    offset = int(lba) * 2048
+    if (extent != "0" or reported != path or int(size) != len(expected)
+            or int(blocks) * 2048 < len(expected)
+            or ISO.read_bytes()[offset:offset + len(expected)] != expected):
+        raise RuntimeError(f"ISO extent does not match built file: {path}")
+    return offset
+
+
+def replace_once(data, old, new):
+    if len(old) != len(new) or data.count(old) != 1:
+        raise RuntimeError(f"cannot apply unique same-length ISO mutation: {old!r}")
+    return data.replace(old, new, 1)
+
+
+def negative_boots(sata, virtio):
+    """Mutate only known extents of disposable copies of the actual hybrid ISO."""
+    original = ISO.read_bytes()
+    config = (ROOT / "limine-live.conf").read_bytes()
+    seed = SEED.read_bytes()
+    init = (ROOT / "build/live/user/boring-init-desktop.elf").read_bytes()
+    config_at = iso_extent("/boot/limine/limine.conf", config)
+    root_at = iso_extent("/boot/user/live-root.bfs", seed)
+    init_at = iso_extent("/boot/user/boring-init.elf", init)
+    missing = replace_once(config, b"    module_path: boot():/boot/user/live-root.bfs",
+                           b"#   module_path: boot():/boot/user/live-root.bfs")
+    missing = replace_once(missing, b"    module_string: boringos-live-root",
+                           b"#   module_string: boringos-live-root")
+    wrong = replace_once(config, b"boringos-live-root", b"boringos-bad--root")
+    invalid_modules = ("live-root: invalid or missing boot modules",
+                       "M37 desktop FAILED: subsystem/root init", False)
+    invalid_fs = ("live-root: BoringFS mount failed; no disk fallback",
+                  "M37 desktop FAILED: subsystem/root init", False)
+    invalid_init = ("live-root: writable RAM-only BoringFS; no physical block devices registered",
+                    "M37 desktop FAILED: init process/image", True)
+    cases = (
+        ("missing-root", config_at, missing, invalid_modules),
+        ("wrong-root-tag", config_at, wrong, invalid_modules),
+        ("corrupt-root", root_at, bytes(512) + seed[512:], invalid_fs),
+        ("corrupt-init", init_at, bytes(4) + init[4:], invalid_init),
+    )
+    fallback = OUT / "fallback-usb.img"
+    shutil.copyfile(SEED, fallback)
+    evidence = []
+    for label, offset, replacement, rejection in cases:
+        mutated = original[:offset] + replacement + original[offset + len(replacement):]
+        if mutated == original or len(mutated) != len(original):
+            raise RuntimeError(f"invalid ISO mutation: {label}")
+        usb = OUT / f"{label}.img"
+        usb.write_bytes(mutated)
+        paths = (usb, fallback, sata, virtio, ISO)
+        hashes = [digest(path) for path in paths]
+        run_boot(label, usb, sata, virtio, False, rejection, fallback)
+        if hashes != [digest(path) for path in paths]:
+            raise RuntimeError(f"rejected {label} modified attached storage")
+        evidence.append(f"{label}: explicit kernel rejection, no disk fallback, "
+                        "writable media unchanged: PASS\n")
+    return "".join(evidence)
+
+
 def main():
     if not ISO.is_file() or not SEED.is_file():
         raise SystemExit("Run make iso-live first")
@@ -240,11 +340,13 @@ def main():
     run_boot("second-boot", usb, sata, virtio, False)
     if hashes != [digest(path) for path in paths]:
         raise RuntimeError("second live session modified attached storage")
+    negative_proof = negative_boots(sata, virtio)
     (OUT / "proof.txt").write_text(
         "UEFI direct USB boot of actual ISO: PASS\n"
         "Native BoringWM and Terminal/Edit/Files launch: PASS\n"
         "Write then independent fresh boot discards RAM-root file: PASS\n"
         "Writable USB/SATA/VirtIO images and source ISO SHA256 unchanged: PASS\n"
+        + negative_proof +
         "Physical hardware and Ventoy: NOT TESTED\n" +
         "".join(f"{path.name} sha256 before/after={value}\n"
                 for path, value in zip(paths, hashes)))
