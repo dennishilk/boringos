@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "repository": "dennishilk/boringos",
+  "reviewed_at": "2026-12-28",
+  "reviewed_source_commit": "933809ff4be1c38e9262d64cf407298c460a9136",
+  "versions": {
+    "boringos": null,
+    "boringkernel": "0.0.62-dev"
+  },
+  "milestone": {
+    "id": "M69+live",
+    "title": {
+      "de": "M69-Netzwerkgrundlage und eigenständige Live-ISO",
+      "en": "M69 networking foundation and self-contained Live ISO"
+    }
+  },
+  "physical_reference": {
+    "milestone": "M68",
+    "commit": "7a9594508bc02b6a5c8d5d13c2ed5c858c9cb54e",
+    "validated_on": "2026-09-16",
+    "date_precision": "day",
+    "environment": "Cthulhu physical workstation",
+    "source": "docs/m68-safe-higher-gop-audit.md",
+    "scope": {
+      "de": "1920×1080-Desktop, Tastatur, Maus; nicht die aktuelle Live-ISO oder M69-Netzwerkunterstützung.",
+      "en": "1920×1080 desktop, keyboard and mouse; not the current Live ISO or M69 networking."
+    }
+  },
+  "features": [
+    {
+      "id": "native-core",
+      "state": "implemented",
+      "description": {
+        "de": "Eigener Kernel, VFS/BoringFS, native Ring-3-Prozesse, ELF64, Syscalls, IPC und Speicherverwaltung.",
+        "en": "Independent kernel, VFS/BoringFS, native Ring 3, ELF64, syscalls, IPC and memory management."
+      }
+    },
+    {
+      "id": "desktop",
+      "state": "qemu-tested",
+      "description": {
+        "de": "BoringWM, Terminal, Edit und Files; USB-HID, Software-Rendering.",
+        "en": "BoringWM, Terminal, Edit and Files; USB HID, software rendering."
+      }
+    },
+    {
+      "id": "persistent-usb",
+      "state": "physical-reference",
+      "description": {
+        "de": "Persistentes USB-BoringFS und Power-Lifecycle an früheren Referenzständen; separate Bootoption.",
+        "en": "Persistent USB BoringFS and power lifecycle on earlier reference commits; separate boot option."
+      }
+    },
+    {
+      "id": "live-iso",
+      "state": "qemu-tested",
+      "description": {
+        "de": "UEFI-Live-ISO mit flüchtigem BoringFS im RAM; keine physische Root-Ausweichoption. Zwei reguläre und vier ablehnende QEMU-Boots.",
+        "en": "UEFI Live ISO with volatile RAM BoringFS and no fallback to physical root. Two normal and four rejection QEMU boots."
+      }
+    },
+    {
+      "id": "network",
+      "state": "qemu-tested",
+      "description": {
+        "de": "E1000, DHCP, ARP, IPv4 und ICMP-Ping im QEMU-Shell-Pfad; DNS-A-Abfrage implementiert, End-to-End noch offen.",
+        "en": "E1000, DHCP, ARP, IPv4 and ICMP ping on the QEMU shell path; DNS A lookup implemented, end-to-end pending."
+      }
+    }
+  ],
+  "limitations": [
+    {
+      "de": "Live-ISO, Ventoy, Secure Boot und physisches M69-Ethernet noch nicht bestätigt; Live-Desktop-Netzwerk nicht abgenommen.",
+      "en": "Live ISO, Ventoy, Secure Boot and physical M69 Ethernet are not confirmed; live desktop networking not accepted."
+    },
+    {
+      "de": "TCP, allgemeine Sockets, HTTPS/Browser, Audio, NVMe, SMP und nativer GPU-Treiber fehlen.",
+      "en": "TCP, generic sockets, HTTPS/browser, audio, NVMe, SMP and native GPU driver are not implemented."
+    },
+    {
+      "de": "1920×1080 an physischem Referenzstand, Live-ISO 800×600; mehrere Fenster in hoher Auflösung können noch aufwendig sein.",
+      "en": "1920×1080 on physical reference, Live ISO 800×600; multiple windows at higher resolution can still be demanding."
+    },
+    {
+      "de": "DE-Tastaturlayout, Typematic und praktische Nutzung der gesamten 32 GiB bleiben offen.",
+      "en": "German layout, typematic and full practical use of 32 GiB remain open."
+    }
+  ],
+  "evidence": {
+    "commit": "933809ff4be1c38e9262d64cf407298c460a9136",
+    "automated": {
+      "github_push_workflows": {
+        "success": 28,
+        "total": 28,
+        "verified_on": "2026-12-27"
+      },
+      "host_checks": {
+        "name": "boringfs-vfs-host-test",
+        "passed": 546
+      }
+    },
+    "qemu": {
+      "live_iso": {
+        "positive_boots": 2,
+        "rejection_boots": 4,
+        "attached_storage_unchanged": true
+      },
+      "m69": "DHCP/ICMP positive and timeout/recovery acceptance"
+    },
+    "physical": "not-tested-at-this-commit"
+  },
+  "live_build": {
+    "target": "make iso-live",
+    "output": "build/BoringOS-Live.iso",
+    "workflow": "live-iso.yml",
+    "root": "volatile RAM BoringFS",
+    "physical_validation": "not-tested",
+    "ventoy_validation": "not-tested"
+  }
+}

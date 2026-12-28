@@ -11,6 +11,8 @@ Es ist **kein Linux**, **kein BSD** und verwendet keinen Kernel eines anderen Be
 
 ## Experimentelle Live-ISO (Root ausschließlich im RAM)
 
+Maschinenlesbarer Projektstatus, Roadmap, zweisprachige Chronik, Screenshot-Nachweise und Build-Metadaten: [Website-Datenquelle](website/README.md). Quellcommit, geprüfte Live-ISO und physische Referenz bleiben getrennt.
+
 `make iso-live` erzeugt `build/BoringOS-Live.iso` mit dem nativen BoringWM-Desktop, Terminal, Edit, Files, Shell und den regulären BoringFS-Programmen direkt im ISO. Keine separate Root-Datei und keine Installation: Das schreibbare Root-Dateisystem wird in den RAM kopiert und beim Neustart verworfen. Der Live-Pfad registriert keine physischen Datenträger als beschreibbare Blockgeräte. Der bestehende persistente USB-Build bleibt unverändert.
 
 Unter Arch Linux: `base-devel`, `git`, `curl`, `libisoburn` sowie für QEMU `qemu-system-x86` und `edk2-ovmf`. Prüfe `(cd build && sha256sum -c BoringOS-Live.iso.sha256)`. Details zum echten UEFI-USB-QEMU-Test und den Build-Metadaten zum jeweiligen Commit: [Live ISO](docs/live-iso.md). Erfolgreiche [Live-ISO-Workflows](https://github.com/dennishilk/boringos/actions/workflows/live-iso.yml) stellen das zeitlich begrenzt verfügbare, GitHub-Anmeldung erfordernde Artefakt erst nach den zugehörigen Host- und QEMU-Tests (einschließlich Ablehnung beschädigter Module bei unveränderten Datenträgern) bereit; die übrigen Prüfungen des Commits sind separat zu kontrollieren. Physische Hardware, Secure Boot und Ventoy sind nicht bestätigt.

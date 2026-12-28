@@ -18,12 +18,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Historical build/physical reference ancestry is part of the feed tests.
+          fetch-depth: 0
       - name: Install build and UEFI QEMU dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential binutils curl xorriso qemu-system-x86 ovmf
       - name: Prove module, block and BoringFS safety contracts
-        run: make boringfs-vfs-host-test
+        run: |
+          make boringfs-vfs-host-test
+          python3 tests/website-feed-test.py
       - name: Build self-contained ISO
         run: make -j2 iso-live
       - name: Boot exact ISO twice, reject four damaged variants and verify unmodified media
@@ -47,6 +51,8 @@ jobs:
           for case in missing-root wrong-root-tag corrupt-root corrupt-init; do
             cp "live-acceptance/$case/serial.log" "live-artifact/$case-serial.log"
           done
+      - name: Generate exact-commit structured build evidence
+        run: python3 website/ci-build-info.py build/live-artifact
       - name: Upload successful Live ISO
         uses: actions/upload-artifact@v4
         with:

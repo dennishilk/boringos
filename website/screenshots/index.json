@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "file": "screenshots/2026-12-27-native-desktop-qemu.png",
+      "sha256": "7ccd4b0052990d4993275c06a4641a451a6688268b52e76b5e4ae5d727b1214f",
+      "source_ppm_sha256": "82b5ec9c75f8d8a0b2e7fd0c50f7fe139fa9013c8209d6e5a770eecd203b3da3",
+      "commit": "933809ff4be1c38e9262d64cf407298c460a9136",
+      "date": "2026-12-27",
+      "environment": "QEMU x86_64 / OVMF / GitHub Actions Ubuntu 24.04, UEFI xHCI USB, 800×600",
+      "width": 800,
+      "height": 600,
+      "caption": {
+        "de": "BoringWM mit Terminal, Edit und Files.",
+        "en": "BoringWM with Terminal, Edit and Files."
+      },
+      "workflow_run": 52061450159,
+      "physical": false
+    },
+    {
+      "file": "screenshots/2026-12-27-fresh-root-qemu.png",
+      "sha256": "663278930dd20eb9e897e3ce9594b99db79903d69a647161a4d65294a51c95cf",
+      "source_ppm_sha256": "eea9fa700774c16694c6ea6c7fa622d6cfeaf17c38fcd5f5e4809b4e7f211485",
+      "commit": "933809ff4be1c38e9262d64cf407298c460a9136",
+      "date": "2026-12-27",
+      "environment": "QEMU x86_64 / OVMF / GitHub Actions Ubuntu 24.04, UEFI xHCI USB, 800×600",
+      "width": 800,
+      "height": 600,
+      "caption": {
+        "de": "Neuer Boot: temporäre Datei fehlt.",
+        "en": "Fresh boot: temporary file absent."
+      },
+      "workflow_run": 52061450159,
+      "physical": false
+    }
+  ]
+}

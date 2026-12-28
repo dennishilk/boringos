@@ -1,0 +1,27 @@
+# Development chronicle
+
+## 27 December 2026 – Live ISO: fail-closed safety
+Four damaged copies (missing root module, wrong tag, corrupt BoringFS and
+invalid PID 1 ELF) reached explicit kernel rejection in QEMU. Valid writable
+USB, SATA and VirtIO disks remained unchanged. Two normal boots continued to
+verify the native desktop and loss of temporary files on reboot.
+[28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/933809ff4be1c38e9262d64cf407298c460a9136);
+physical hardware and Ventoy are not confirmed.
+
+## 26 December 2026 – First self-contained Live ISO
+BoringWM with Terminal, Edit and Files starts via UEFI without a separate root
+image. BoringFS is writable in RAM; the existing persistent USB path remains
+separate. GitHub Actions builds and tests the image.
+[28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/5de3f8ca7154babdc14e6a337e7a376b2bc2aec9).
+
+## 25 December 2026 – Robust networking deadlines
+M69 no longer waits indefinitely when a response is absent: the PIT counter
+is polled independently of timer interrupts. Host and QEMU checks cover
+unreachable peers, recovery and an isolated link without DHCP.
+[27/27 workflows, commit](https://github.com/dennishilk/boringos/commit/c37bc7c24bf0c882148e9b669f252dfb0ab5bf61).
+End-to-end DNS, TCP and physical Ethernet remain pending.
+
+## 16 September 2026 – M68 physical reference
+Dennis confirmed the native 1920×1080 desktop, keyboard and mouse on Cthulhu.
+This is a [historical reference](https://github.com/dennishilk/boringos/commit/7a9594508bc02b6a5c8d5d13c2ed5c858c9cb54e),
+not physical acceptance of later commits.

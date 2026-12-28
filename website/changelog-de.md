@@ -1,0 +1,28 @@
+# Entwicklungschronik
+
+## 27. Dezember 2026 – Live-ISO: Sicherheit auch im Fehlerfall
+Vier beschädigte Kopien (fehlendes Root-Modul, falsche Kennung,
+beschädigtes BoringFS, ungültiges PID-1-ELF) wurden in QEMU vom Kernel
+ausdrücklich abgewiesen. Gültige beschreibbare USB-, SATA- und
+VirtIO-Datenträger blieben unverändert. Zwei reguläre Boots prüften weiterhin
+den nativen Desktop und den Verlust temporärer Dateien beim Neustart.
+[28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/933809ff4be1c38e9262d64cf407298c460a9136);
+physische Hardware und Ventoy sind nicht bestätigt.
+
+## 26. Dezember 2026 – Erste eigenständige Live-ISO
+BoringWM mit Terminal, Edit und Files startet über UEFI ohne separates
+Root-Abbild. BoringFS liegt beschreibbar im RAM; die vorhandene persistente
+USB-Variante bleibt davon getrennt. GitHub Actions baut und prüft das Abbild.
+[28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/5de3f8ca7154babdc14e6a337e7a376b2bc2aec9).
+
+## 25. Dezember 2026 – Robuste Netzwerk-Timeouts
+M69 wartet auch bei ausbleibender Antwort nicht endlos: der PIT-Zähler wird
+ohne Abhängigkeit von Timer-Interrupts abgefragt. Host- und QEMU-Prüfungen
+decken unerreichbare Gegenstellen, Wiederherstellung und ausbleibendes DHCP ab.
+[27/27 Workflows, Commit](https://github.com/dennishilk/boringos/commit/c37bc7c24bf0c882148e9b669f252dfb0ab5bf61).
+DNS-End-to-End, TCP und physisches Ethernet bleiben offen.
+
+## 16. September 2026 – Physische Referenz M68
+Dennis bestätigte auf Cthulhu den nativen Desktop mit 1920×1080, Tastatur und
+Maus. Das ist eine [historische Referenz](https://github.com/dennishilk/boringos/commit/7a9594508bc02b6a5c8d5d13c2ed5c858c9cb54e),
+keine physische Abnahme späterer Commits.

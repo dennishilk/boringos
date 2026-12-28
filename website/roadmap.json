@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "reviewed_source_commit": "933809ff4be1c38e9262d64cf407298c460a9136",
+  "items": [
+    {
+      "id": "live-safety",
+      "state": "completed",
+      "title": {
+        "de": "Live-ISO und automatische Sicherheitsprüfungen",
+        "en": "Live ISO and automatic safety checks"
+      }
+    },
+    {
+      "id": "website-feed",
+      "state": "implemented",
+      "title": {
+        "de": "Versionierte Website-Daten und eindeutige Testnachweise",
+        "en": "Versioned website data and exact test evidence"
+      }
+    },
+    {
+      "id": "dns",
+      "state": "next",
+      "title": {
+        "de": "DNS-End-to-End und robuste Netzwerkfehlerpfade",
+        "en": "End-to-end DNS and robust network failure paths"
+      }
+    },
+    {
+      "id": "sockets",
+      "state": "planned",
+      "title": {
+        "de": "Native UDP/TCP-Schnittstellen und HTTP-Client",
+        "en": "Native UDP/TCP interfaces and HTTP client"
+      }
+    },
+    {
+      "id": "https-browser",
+      "state": "planned",
+      "title": {
+        "de": "HTTPS mit etablierter TLS-Lösung und Zertifikatsprüfung; BoringBrowser",
+        "en": "HTTPS with established TLS and certificate validation; BoringBrowser"
+      }
+    },
+    {
+      "id": "hardware",
+      "state": "planned",
+      "title": {
+        "de": "Grafik, Eingabe, RAM und Treiber weiter stabilisieren; physische Tests durch Dennis",
+        "en": "Continue graphics, input, RAM and driver improvements; physical tests by Dennis"
+      }
+    },
+    {
+      "id": "freedoom",
+      "state": "planned",
+      "title": {
+        "de": "Rechtlich kompatible native Freedoom-Portierung prüfen",
+        "en": "Evaluate a legally compatible native Freedoom port"
+      }
+    }
+  ]
+}
