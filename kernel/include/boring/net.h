@@ -27,4 +27,8 @@ bool net_parse_ipv4_literal(const char *text, size_t length, uint32_t *address);
 bool net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset,
                        size_t *consumed);
 
+bool net_dns_parse_answer(const uint8_t *packet, size_t length,
+                          uint16_t expected_id, const char *host,
+                          size_t host_length, uint32_t *address);
+
 #endif

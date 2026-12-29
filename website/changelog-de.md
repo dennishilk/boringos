@@ -1,5 +1,12 @@
 # Entwicklungschronik
 
+## 28. Dezember 2026 – Versionierte Website-Datenquelle
+Projektstatus, Roadmap, Chronik und echte QEMU-Bilder liegen im
+BoringOS-Repository. Der JSON-Export trennt Quellcommit, historische
+Hardwareabnahme und verifizierte CI-Builds; der echte CI-ZIP-Import
+war erfolgreich. [28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/f9afc2710f940f0a12f39da5f89430f78bcf52ac).
+Keine Änderungen am Website-Repository oder Server.
+
 ## 27. Dezember 2026 – Live-ISO: Sicherheit auch im Fehlerfall
 Vier beschädigte Kopien (fehlendes Root-Modul, falsche Kennung,
 beschädigtes BoringFS, ungültiges PID-1-ELF) wurden in QEMU vom Kernel

@@ -26,3 +26,13 @@ jobs:
         run: make net-host-test
       - name: E1000 DHCP ARP IPv4 ICMP acceptance
         run: sh ./tests/m69-network-qemu.sh
+      - name: Offline E1000 DNS, mismatched answers and ICMP silence
+        run: python3 tests/m69-dns-qemu.py
+      - name: Upload M69 DNS packet-peer and serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: M69-DNS-evidence-${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          path: build/m69-dns-acceptance/
+          if-no-files-found: warn
+          retention-days: 28

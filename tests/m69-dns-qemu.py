@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Rootless offline M69 acceptance over actual QEMU E1000 Ethernet frames."""
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import struct
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build/m69-dns-acceptance"
+ISO = ROOT / "build/boringos.iso"
+BROADCAST = b"\xff" * 6
+ZERO = b"\0" * 4
+IP_BROADCAST = b"\xff" * 4
+LEASE = ipaddress.IPv4Address("192.0.2.15").packed
+SERVER = ipaddress.IPv4Address("192.0.2.1").packed
+DNS = ipaddress.IPv4Address("192.0.2.53").packed
+ECHO = ipaddress.IPv4Address("192.0.2.80").packed
+SILENT = ipaddress.IPv4Address("192.0.2.81").packed
+MASK = ipaddress.IPv4Address("255.255.255.0").packed
+MACS = {ip: b"\x02\x00\x00\x00\x00" + ip[-1:] for ip in (SERVER, DNS, ECHO, SILENT)}
+PROMPT = re.compile(rb"boring@boringos:/[^$\n]*\$ ")
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def ipstr(ip):
+    return str(ipaddress.IPv4Address(ip))
+
+
+def checksum(data):
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    while total >> 16:
+        total = (total & 0xffff) + (total >> 16)
+    return (~total) & 0xffff
+
+
+def ipv4(src, dst, proto, payload):
+    h = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(payload), 1, 0,
+                    64, proto, 0, src, dst)
+    return h[:10] + struct.pack("!H", checksum(h)) + h[12:] + payload
+
+
+def udp(src, dst, sport, dport, data):
+    length = 8 + len(data)
+    h = struct.pack("!HHHH", sport, dport, length, 0)
+    check = checksum(src + dst + struct.pack("!BBH", 0, 17, length) + h + data)
+    return h[:6] + struct.pack("!H", check or 0xffff) + data
+
+
+def dhcp_options(data):
+    opts = {}
+    i = 0
+    while i < len(data):
+        code = data[i]
+        i += 1
+        if code == 255:
+            return opts
+        if code == 0:
+            continue
+        require(i < len(data), "truncated DHCP option")
+        size = data[i]
+        i += 1
+        require(i + size <= len(data), "truncated DHCP option data")
+        opts[code] = data[i:i+size]
+        i += size
+    raise RuntimeError("DHCP end option missing")
+
+
+def dns_question(data):
+    require(len(data) >= 17, "short DNS question")
+    ident, flags, qd, an, ns, ar = struct.unpack_from("!6H", data)
+    require(flags == 0x0100 and (qd, an, ns, ar) == (1, 0, 0, 0), "unexpected DNS query header")
+    i = 12
+    labels = []
+    while i < len(data) and data[i]:
+        size = data[i]
+        i += 1
+        require(size <= 63 and i + size <= len(data), "bad DNS query name")
+        labels.append(data[i:i+size].decode("ascii"))
+        i += size
+    require(i + 5 == len(data) and data[i:] == b"\0\0\x01\0\x01",
+            "expected one A/IN question")
+    return ident, ".".join(labels), data[12:]
+
+
+class Peer:
+    def __init__(self, link):
+        self.link = link
+        self.buffer = bytearray()
+        self.events = []
+        self.mac = None
+        self.xid = None
+
+    def record(self, kind, **fields):
+        self.events.append(dict(kind=kind, **fields))
+
+    def send(self, dst, src, ethertype, payload):
+        frame = dst + src + struct.pack("!H", ethertype) + payload
+        frame = frame.ljust(60, b"\0")
+        self.link.sendall(struct.pack("!I", len(frame)) + frame)
+
+    def send_ip(self, src, dst, proto, payload, broadcast=False):
+        self.send(BROADCAST if broadcast else self.mac, MACS[src], 0x0800,
+                  ipv4(src, dst, proto, payload))
+
+    def dhcp(self, src, dst, sport, dport, data, mac):
+        require((src, dst, sport, dport) == (ZERO, IP_BROADCAST, 68, 67),
+                "not a broadcast DHCP request")
+        require(len(data) >= 300 and data[:3] == b"\x01\x01\x06" and
+                data[236:240] == b"\x63\x82\x53\x63" and data[28:34] == mac,
+                "invalid guest BOOTP")
+        xid = data[4:8]
+        opts = dhcp_options(data[240:])
+        msg = opts[53]
+        if msg == b"\x01":
+            self.mac, self.xid = mac, xid
+            mtype = 2
+            self.record("dhcp-discover", xid=xid.hex(), mac=mac.hex())
+        elif msg == b"\x03":
+            require(xid == self.xid and mac == self.mac and opts[50] == LEASE
+                    and opts[54] == SERVER, "DHCP request not matching offer")
+            mtype = 5
+            self.record("dhcp-request", xid=xid.hex(), requested=ipstr(LEASE), server=ipstr(SERVER))
+        else:
+            raise RuntimeError("unexpected DHCP message")
+        answer = bytearray(240)
+        answer[:3] = b"\x02\x01\x06"
+        answer[4:8] = xid
+        answer[10:12] = data[10:12]
+        answer[16:20] = LEASE
+        answer[20:24] = SERVER
+        answer[28:34] = mac
+        answer[236:240] = b"\x63\x82\x53\x63"
+        answer += (bytes((53, 1, mtype, 54, 4)) + SERVER + bytes((1, 4)) + MASK
+                   + bytes((3, 4)) + SERVER + bytes((6, 4)) + DNS
+                   + bytes((51, 4)) + struct.pack("!I", 3600) + b"\xff")
+        answer = answer.ljust(300, b"\0")
+        self.send_ip(SERVER, IP_BROADCAST, 17, udp(SERVER, IP_BROADCAST, 67, 68, answer),
+                     broadcast=True)
+        self.record("dhcp-offer" if mtype == 2 else "dhcp-ack", address=ipstr(LEASE), dns=ipstr(DNS))
+
+    def dns(self, src, dst, sport, data):
+        require(src == LEASE and dst == DNS and sport >= 49152, "DNS request not using DHCP resolver")
+        ident, name, question = dns_question(data)
+        self.record("dns-query", name=name, destination=ipstr(dst), port=53, id=ident)
+        if name == "silent.boring.test":
+            return
+        require(name in ("echo.boring.test", "alias.boring.test", "badid.boring.test",
+                         "wrong.boring.test", "badowner.boring.test"), "unexpected DNS name")
+        reply_id = (ident ^ 1) if name == "badid.boring.test" else ident
+        if name == "wrong.boring.test":
+            # Same transaction and resolver, but unrelated question/answer.
+            question = b"\x05other\x06boring\x04test\0\0\x01\0\x01"
+        owner = b"\xc0\x0c"
+        other = b"\x06target\x06boring\x04test\0"
+        if name in ("badowner.boring.test", "alias.boring.test"):
+            owner = other
+        records = owner + struct.pack("!HHIH", 1, 1, 60, 4) + ECHO
+        if name == "alias.boring.test":
+            # Real out-of-order compressed CNAME target pointing at A owner.
+            target_offset = 12 + len(question)
+            records += (b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, 2)
+                        + struct.pack("!H", 0xc000 | target_offset))
+        response = struct.pack("!6H", reply_id, 0x8180, 1,
+                               2 if name == "alias.boring.test" else 1, 0, 0) + question + records
+        self.send_ip(DNS, LEASE, 17, udp(DNS, LEASE, 53, sport, response))
+        self.record("dns-response", name=name, id=reply_id, answer=ipstr(ECHO),
+                    matching_question=name != "wrong.boring.test",
+                    matching_owner=name != "badowner.boring.test",
+                    cname=name == "alias.boring.test")
+
+    def frame(self, frame):
+        require(14 <= len(frame) <= 1518, "invalid Ethernet frame")
+        dstmac, srcmac = frame[:6], frame[6:12]
+        etype = struct.unpack_from("!H", frame, 12)[0]
+        if etype == 0x0806:
+            a = frame[14:]
+            require(len(a) >= 28 and a[:8] == b"\0\x01\x08\0\x06\x04\0\x01",
+                    "unexpected ARP payload")
+            sender, sender_ip, target = a[8:14], a[14:18], a[24:28]
+            require(sender == srcmac and sender_ip == LEASE and target in MACS,
+                    "unexpected guest ARP")
+            self.record("arp-request", target=ipstr(target))
+            payload = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2) + MACS[target] + target + sender + sender_ip
+            self.send(sender, MACS[target], 0x0806, payload)
+            self.record("arp-reply", target=ipstr(target))
+        elif etype == 0x0800:
+            ip = frame[14:]
+            require(len(ip) >= 20 and ip[0] == 0x45 and checksum(ip[:20]) == 0,
+                    "invalid guest IPv4 header")
+            length = struct.unpack_from("!H", ip, 2)[0]
+            require(20 <= length <= len(ip), "IPv4 length invalid")
+            src, dst, proto = ip[12:16], ip[16:20], ip[9]
+            payload = ip[20:length]
+            if proto == 17:
+                require(len(payload) >= 8, "short UDP")
+                sport, dport, udplen, check = struct.unpack_from("!HHHH", payload)
+                require(udplen == len(payload) and (not check or checksum(
+                    src + dst + struct.pack("!BBH", 0, 17, udplen) + payload) == 0), "bad guest UDP")
+                if dport == 67:
+                    self.dhcp(src, dst, sport, dport, payload[8:], srcmac)
+                elif dport == 53:
+                    require(dstmac == MACS[DNS], "DNS not using resolver ARP MAC")
+                    self.dns(src, dst, sport, payload[8:])
+                else:
+                    raise RuntimeError("unexpected UDP port")
+            elif proto == 1:
+                require(src == LEASE and dst in (ECHO, SILENT) and dstmac == MACS[dst]
+                        and len(payload) == 64 and payload[:2] == b"\x08\0"
+                        and checksum(payload) == 0, "bad guest ICMP request")
+                seq = struct.unpack_from("!H", payload, 6)[0]
+                self.record("icmp-request", destination=ipstr(dst), sequence=seq)
+                if dst == ECHO:
+                    answer = b"\0\0\0\0" + payload[4:]
+                    answer = answer[:2] + struct.pack("!H", checksum(answer)) + answer[4:]
+                    self.send_ip(dst, src, 1, answer)
+                    self.record("icmp-reply", destination=ipstr(dst), sequence=seq)
+            else:
+                raise RuntimeError("unexpected IP protocol")
+        else:
+            raise RuntimeError(f"unexpected ethertype {etype:#x}")
+
+    def receive(self):
+        data = self.link.recv(65536)
+        require(data, "QEMU network socket closed")
+        self.buffer.extend(data)
+        while len(self.buffer) >= 4:
+            size = struct.unpack_from("!I", self.buffer)[0]
+            require(14 <= size <= 1518, f"invalid QEMU stream frame length {size}")
+            if len(self.buffer) < size + 4:
+                break
+            frame = bytes(self.buffer[4:4+size])
+            del self.buffer[:4+size]
+            self.frame(frame)
+
+
+def main():
+    require(ISO.is_file(), "build M69 shell ISO first (make TEST_MODE=m69-network)")
+    OUT.mkdir(parents=True, exist_ok=True)
+    left, right = socket.socketpair()
+    serial = bytearray()
+    peer = Peer(left)
+    proofs = []
+    start_args = [os.environ.get("QEMU", "qemu-system-x86_64"),
+                  "-M", "q35", "-cpu", os.environ.get("QEMU_CPU", "qemu64,apic=off"),
+                  "-m", "128M", "-cdrom", str(ISO), "-boot", "d", "-display", "none",
+                  "-serial", "stdio", "-monitor", "none",
+                  "-netdev", f"socket,id=fixture,fd={right.fileno()}",
+                  "-device", "e1000,netdev=fixture", "-no-reboot", "-no-shutdown"]
+    try:
+        with (OUT / "qemu.log").open("wb") as error:
+            vm = subprocess.Popen(start_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=error, bufsize=0, pass_fds=(right.fileno(),))
+            right.close()
+
+            def pump_until(count, timeout):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    if len(list(PROMPT.finditer(serial))) >= count:
+                        return
+                    require(vm.poll() is None, "QEMU exited while waiting for shell")
+                    for fd in select.select([vm.stdout, left], [], [], 0.05)[0]:
+                        if fd is left:
+                            peer.receive()
+                        else:
+                            chunk = os.read(vm.stdout.fileno(), 4096)
+                            require(chunk, "serial closed")
+                            serial.extend(chunk.replace(b"\r", b""))
+                            require(not re.search(rb"Fatal exception: controlled halt|BoringKernel syscall fatal|triple fault",
+                                                  serial, re.I), "guest kernel failure")
+                raise RuntimeError(f"timeout awaiting prompt {count}")
+
+            def command(text, timeout=20):
+                before = len(peer.events)
+                existing = list(PROMPT.finditer(serial))
+                begin = existing[-1].end()
+                start = time.monotonic()
+                vm.stdin.write(text.encode("ascii") + b"\n")
+                vm.stdin.flush()
+                pump_until(len(existing) + 1, timeout)
+                elapsed = round((time.monotonic() - start) * 1000)
+                end = list(PROMPT.finditer(serial))[-1].start()
+                result = serial[begin:end].decode(errors="replace")
+                events = peer.events[before:]
+                proofs.append({"command": text, "elapsed_ms": elapsed,
+                               "serial": result, "events": events})
+                return result, events, elapsed
+
+            def events_of(events, kind):
+                return [e for e in events if e["kind"] == kind]
+
+            def positive(host):
+                result, events, elapsed = command("ping " + host)
+                require(f"PING {host} (192.0.2.80) from 192.0.2.15" in result
+                        and "4 packets transmitted, 4 received, 0% packet loss" in result,
+                        "hostname ping output missing")
+                require(all(re.search(rf"^64 bytes from 192\.0\.2\.80: seq={i} time=[0-9]+ ms$", result,
+                                       re.MULTILINE) for i in range(1, 5)), "missing shell reply sequence")
+                require([e["name"] for e in events_of(events, "dns-query")] == [host],
+                        "no matching DNS request")
+                require([e["sequence"] for e in events_of(events, "icmp-request")] == [1,2,3,4]
+                        and [e["sequence"] for e in events_of(events, "icmp-reply")] == [1,2,3,4],
+                        "peer did not observe four completed ICMP exchanges")
+                return events, elapsed
+
+            try:
+                pump_until(1, 40)
+                events, elapsed = positive("echo.boring.test")
+                require([e["kind"] for e in events if e["kind"].startswith("dhcp-")]
+                        == ["dhcp-discover", "dhcp-offer", "dhcp-request", "dhcp-ack"],
+                        "missing exact DHCP handshake")
+                require([e["target"] for e in events_of(events, "arp-reply")] == ["192.0.2.53", "192.0.2.80"],
+                        "missing actual resolver/echo ARP")
+                print(f"DNS A lookup via leased resolver + four ICMP replies: PASS ({elapsed} ms)", flush=True)
+
+                alias_events, elapsed = positive("alias.boring.test")
+                require(events_of(alias_events, "dns-response")[0]["cname"],
+                        "CNAME fixture not exercised")
+                print(f"Bounded out-of-order CNAME + A lookup: PASS ({elapsed} ms)", flush=True)
+
+                for host in ("silent.boring.test", "badid.boring.test",
+                             "wrong.boring.test", "badowner.boring.test"):
+                    result, events, elapsed = command("ping " + host)
+                    require(f"ping: cannot resolve {host}" in result
+                            and 2100 <= elapsed < 15000, f"DNS rejection/deadline failed for {host}: {result}")
+                    require([e["name"] for e in events_of(events, "dns-query")] == [host]
+                            and not events_of(events, "icmp-request"), "DNS failure did not stop before ICMP")
+                    expected_responses = 0 if host.startswith("silent.") else 1
+                    require(len(events_of(events, "dns-response")) == expected_responses,
+                            "DNS negative fixture was not exercised")
+                    print(f"{host}: bounded DNS failure and no echo: PASS ({elapsed} ms)", flush=True)
+                    positive("echo.boring.test")
+
+                result, events, elapsed = command("ping 192.0.2.81", 25)
+                require("PING 192.0.2.81 (192.0.2.81) from 192.0.2.15" in result
+                        and "4 packets transmitted, 0 received, 100% packet loss" in result
+                        and all(f"Request timeout for seq {i}" in result for i in range(1,5))
+                        and 5000 <= elapsed < 20000, f"ICMP silence failure: {result}")
+                require([e["target"] for e in events_of(events, "arp-reply")] == ["192.0.2.81"]
+                        and [e["sequence"] for e in events_of(events, "icmp-request")] == [1,2,3,4]
+                        and not events_of(events, "icmp-reply"), "ICMP silence fixture was not exercised")
+                print(f"ARP answered, four ICMP requests unanswered: PASS ({elapsed} ms)", flush=True)
+                positive("echo.boring.test")
+                result, _, _ = command("echo m69-dns-shell-recovered")
+                require(re.search(r"^m69-dns-shell-recovered$", result, re.MULTILINE), "shell did not recover")
+                print("Same guest recovered after every failure: PASS", flush=True)
+            finally:
+                (OUT / "serial.log").write_bytes(serial)
+                (OUT / "peer-events.json").write_text(json.dumps(peer.events, indent=2) + "\n")
+                (OUT / "commands.json").write_text(json.dumps(proofs, indent=2) + "\n")
+                if vm.poll() is None:
+                    vm.terminate()
+                    try:
+                        vm.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        vm.kill()
+                        vm.wait()
+    finally:
+        left.close()
+        right.close()
+
+
+if __name__ == "__main__":
+    main()

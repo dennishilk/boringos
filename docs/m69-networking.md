@@ -20,8 +20,10 @@ The network path therefore:
 - drops unknown or malformed input without changing protocol state;
 - accepts ICMP replies only for the expected peer, identifier and sequence;
 - validates DHCP transaction identity and client MAC before accepting an offer/ACK;
-- validates DNS transaction ID, response/opcode/rcode state and the expected DNS
-  server path before accepting an A record.
+- validates DNS transaction ID, response/opcode/rcode state, expected DNS
+  server path and the exact expanded, case-insensitive A/IN question;
+- permits A records only for the queried owner or a bounded CNAME chain from it;
+  validates complete declared record layout before returning an address.
 
 This is a correctness boundary, not a claim that ARP, DHCP or DNS are
 cryptographically authenticated. Those protocols are inherently spoofable on an
@@ -148,3 +150,55 @@ the complete acceptance with the **same ISO** (SHA-256
 `4711d3c36c36e89d173181b9db07595c18251b53e24292e97eaa405ef4a0655c`).
 The unreachable ARP peer returned after 1579 ms and the isolated no-DHCP case
 after 3110 ms on that local run; another gateway ping and shell command passed.
+
+
+## Offline DNS and silent ICMP acceptance (2026-12-29)
+
+The separate `python3 tests/m69-dns-qemu.py` test uses the same native
+`make TEST_MODE=m69-network` shell ISO after the original acceptance.
+A Python-owned connected socket pair is passed to the QEMU E1000 socket
+backend; the peer processes real Ethernet frames with the QEMU
+32-bit network-order length prefix. No host routing, DNS configuration,
+public resolver, Internet traffic, privileged setup or guest test hook.
+
+The peer assigns 192.0.2.15 via DHCP (discover/offer/request/ack), advertises
+a distinct DNS resolver 192.0.2.53, answers real ARP, verifies the guest's
+UDP/53 request, and returns a fixed A record for `echo.boring.test`
+(192.0.2.80). Shell output plus peer logs prove four ICMP exchanges.
+An out-of-order compressed CNAME/A answer also succeeds. Deliberately
+silent DNS, a mismatched transaction ID, a same-ID unrelated question, and
+a same-question unrelated answer owner each return DNS failure without
+sending an ICMP request. An independent ARP-responsive host 192.0.2.81
+receives four echo requests without replying; the shell reports 100% loss.
+A successful hostname ping after each negative case proves recovery.
+
+The original resolver accepted a same-ID response with a different
+question, then sent four ICMP requests to the unrelated address. The
+new parser validates the expanded question (case-insensitive labels),
+bounds names to 255 bytes and backward compression to eight jumps,
+checks the complete record layout, and follows only owner-matching
+A/CNAME answers with at most eight alias hops. Unrelated A records,
+cyclic aliases, malformed records and inconsistent A/CNAME ownership
+are rejected. This is DNS correlation and bounded parsing, not DNSSEC
+or cryptographic authentication; DHCP/ARP/DNS remain spoofable on an
+untrusted link. General-purpose UDP/TCP, AAAA, DNS over TCP, public
+resolver interoperability, DNSSEC and physical Ethernet remain future
+work. The native Live ISO desktop is not a networking acceptance.
+
+The dedicated M69 workflow retains the original numeric/ARP/DHCP test
+and adds this acceptance; its serial log, peer-events.json and
+per-command commands.json are uploaded as distinct evidence (including
+failure diagnostics). Host parser tests also cover owner and question
+mismatch, valid compressed CNAME, loops and truncated trailing records.
+
+**Deutsch:** Die neue QEMU-Prüfung arbeitet vollständig offline mit
+einem echten virtuellen E1000 und einem lokalen Testpartner. DHCP weist
+einen eigenen DNS-Resolver zu; DNS-A und eine begrenzte CNAME-Kette
+werden über reale Ethernet-/IPv4-/UDP-Pakete geprüft. Der Kernel
+akzeptierte zuvor trotz passender ID eine fremde DNS-Frage. Jetzt prüft
+er Frage, Antwortnamen, begrenzte Kompression und die vollständige
+Record-Struktur. Stille DNS-Antworten, falsche ID, fremde Frage und
+fremder Antwortname werden abgewiesen; erfolgreiches ARP ohne ICMP-
+Antwort liefert vier Zeitüberschreitungen. Die Shell erholt sich nach
+jedem Fehler. Das ist weder ein physischer Hardwaretest noch DNSSEC
+oder ein Test öffentlichen Internets.

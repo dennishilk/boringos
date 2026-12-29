@@ -200,9 +200,11 @@ ICMP and a bounded DNS A-record lookup path. The native shell's `ping` is
 QEMU-tested against the virtual gateway, including an unreachable ARP peer,
 recovery after failure and an isolated link without DHCP. Timeouts use the
 existing PIT counter without relying on interrupts during a syscall. See
-[the M69 networking contract](docs/m69-networking.md). DNS end-to-end and
-physical Ethernet support remain unverified; TCP, generic sockets and web
-access are not implemented. The M68 physical reference remains unchanged.
+[the M69 networking contract](docs/m69-networking.md). A separate rootless
+offline E1000 QEMU acceptance now proves DHCP-supplied DNS A and bounded CNAME
+resolution, rejects unrelated DNS questions/owners, and verifies bounded DNS
+and ICMP silence with recovery. Physical Ethernet and external Internet access
+remain unverified; TCP, generic sockets and web access are not implemented. The M68 physical reference remains unchanged.
 
 ## Current boundaries
 

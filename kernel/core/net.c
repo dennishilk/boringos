@@ -913,70 +913,219 @@ static bool dns_encode_name(uint8_t *buffer, size_t capacity,
     return true;
 }
 
-static bool parse_dns_answer(const uint8_t *packet, size_t length,
-                             uint16_t expected_id, uint32_t *address) {
-    uint16_t flags;
-    uint16_t questions;
-    uint16_t answers;
-    uint32_t total_records;
-    size_t offset = 12U;
-    uint16_t index;
+/* Compare expanded wire-format names (including label boundaries), not
+ * transaction ID alone. All expansion is bounded to RFC 1035's 255 bytes. */
+#define NET_DNS_NAME_MAX 255U
 
-    if ((packet == NULL) || (address == NULL) || (length < 12U) ||
-        (read_be16(&packet[0]) != expected_id)) {
+struct dns_name {
+    uint8_t bytes[NET_DNS_NAME_MAX];
+    size_t length;
+};
+
+static uint8_t dns_fold(uint8_t value) {
+    return ((value >= (uint8_t)'A') && (value <= (uint8_t)'Z')) ?
+        (uint8_t)(value + ((uint8_t)'a' - (uint8_t)'A')) : value;
+}
+
+static bool dns_expand(const uint8_t *packet, size_t length, size_t offset,
+                       struct dns_name *name, size_t *consumed) {
+    size_t cursor = offset;
+    size_t output = 0U;
+    unsigned int jumps = 0U;
+    bool jumped = false;
+
+    if ((packet == NULL) || (name == NULL) || (consumed == NULL) ||
+        (offset >= length)) {
         return false;
     }
+    while (cursor < length) {
+        uint8_t label = packet[cursor];
+        size_t index;
+        if ((label & 0xc0U) == 0xc0U) {
+            uint16_t pointer;
+            if (((length - cursor) < 2U) ||
+                (++jumps > NET_DNS_MAX_POINTER_DEPTH)) {
+                return false;
+            }
+            pointer = (uint16_t)(((uint16_t)(label & 0x3fU) << 8U) |
+                                 (uint16_t)packet[cursor + 1U]);
+            /* RFC 1035 compression refers to a prior name occurrence.
+             * Backward-only pointers also rule out cyclic forward chains. */
+            if (((size_t)pointer >= cursor) || ((size_t)pointer < 12U)) {
+                return false;
+            }
+            if (!jumped) {
+                *consumed = (cursor - offset) + 2U;
+                jumped = true;
+            }
+            cursor = (size_t)pointer;
+            continue;
+        }
+        if (((label & 0xc0U) != 0U) ||
+            ((size_t)label > (length - cursor - 1U)) ||
+            ((size_t)label + 1U > (NET_DNS_NAME_MAX - output))) {
+            return false;
+        }
+        name->bytes[output++] = label;
+        ++cursor;
+        if (label == 0U) {
+            if (!jumped) {
+                *consumed = cursor - offset;
+            }
+            name->length = output;
+            return true;
+        }
+        for (index = 0U; index < (size_t)label; ++index) {
+            name->bytes[output++] = dns_fold(packet[cursor++]);
+        }
+    }
+    return false;
+}
+
+static bool dns_name_equal(const struct dns_name *left,
+                           const struct dns_name *right) {
+    return (left->length == right->length) &&
+           bytes_equal(left->bytes, right->bytes, left->length);
+}
+
+struct dns_record {
+    struct dns_name owner;
+    uint16_t type;
+    uint16_t class_code;
+    uint16_t length;
+    size_t data;
+};
+
+static bool dns_read_record(const uint8_t *packet, size_t length,
+                            size_t *offset, struct dns_record *record) {
+    size_t consumed;
+    if (!dns_expand(packet, length, *offset, &record->owner, &consumed) ||
+        (consumed > length - *offset)) {
+        return false;
+    }
+    *offset += consumed;
+    if ((length - *offset) < 10U) {
+        return false;
+    }
+    record->type = read_be16(&packet[*offset]);
+    record->class_code = read_be16(&packet[*offset + 2U]);
+    record->length = read_be16(&packet[*offset + 8U]);
+    *offset += 10U;
+    record->data = *offset;
+    if ((size_t)record->length > length - *offset) {
+        return false;
+    }
+    *offset += (size_t)record->length;
+    return true;
+}
+
+bool net_dns_parse_answer(const uint8_t *packet, size_t length,
+                          uint16_t expected_id, const char *host,
+                          size_t host_length, uint32_t *address) {
+    struct dns_name wanted;
+    struct dns_name question;
+    struct dns_record record;
+    size_t consumed;
+    size_t offset = 12U;
+    size_t answer_start;
+    uint16_t flags;
+    uint16_t answers;
+    uint32_t total_records;
+    uint32_t index;
+    unsigned int hop;
+
+    if ((packet == NULL) || (address == NULL) || (length < 12U) ||
+        (read_be16(&packet[0]) != expected_id) ||
+        !dns_encode_name(wanted.bytes, sizeof(wanted.bytes), host,
+                         host_length, &wanted.length)) {
+        return false;
+    }
+    for (index = 0U; index < wanted.length; ++index) {
+        wanted.bytes[index] = dns_fold(wanted.bytes[index]);
+    }
     flags = read_be16(&packet[2]);
-    questions = read_be16(&packet[4]);
     answers = read_be16(&packet[6]);
-    total_records = (uint32_t)questions + (uint32_t)answers +
-                    (uint32_t)read_be16(&packet[8]) +
+    total_records = (uint32_t)answers + (uint32_t)read_be16(&packet[8]) +
                     (uint32_t)read_be16(&packet[10]);
     if (((flags & 0x8000U) == 0U) || ((flags & 0x7800U) != 0U) ||
         ((flags & 0x0200U) != 0U) || ((flags & 0x000fU) != 0U) ||
-        (questions == 0U) || (answers == 0U) ||
-        (total_records > NET_DNS_MAX_RECORDS)) {
+        (read_be16(&packet[4]) != 1U) || (answers == 0U) ||
+        (total_records >= NET_DNS_MAX_RECORDS) ||
+        !dns_expand(packet, length, offset, &question, &consumed) ||
+        !dns_name_equal(&wanted, &question)) {
         return false;
     }
-    for (index = 0U; index < questions; ++index) {
-        size_t consumed;
-        if (!net_dns_skip_name(packet, length, offset, &consumed) ||
-            (consumed > (length - offset))) {
-            return false;
-        }
-        offset += consumed;
-        if ((length - offset) < 4U ||
-            (read_be16(&packet[offset]) != 1U) ||
-            (read_be16(&packet[offset + 2U]) != 1U)) {
-            return false;
-        }
-        offset += 4U;
+    offset += consumed;
+    if ((length - offset < 4U) || (read_be16(&packet[offset]) != 1U) ||
+        (read_be16(&packet[offset + 2U]) != 1U)) {
+        return false;
     }
-    for (index = 0U; index < answers; ++index) {
-        size_t consumed;
-        uint16_t type;
-        uint16_t class_code;
-        uint16_t data_length;
-        if (!net_dns_skip_name(packet, length, offset, &consumed) ||
-            (consumed > (length - offset))) {
+    offset += 4U;
+    answer_start = offset;
+    /* Validate the complete declared record layout before accepting an A
+     * result; even records not selected for resolution must be bounded. */
+    for (index = 0U; index < total_records; ++index) {
+        if (!dns_read_record(packet, length, &offset, &record)) {
             return false;
         }
-        offset += consumed;
-        if ((length - offset) < 10U) {
+        if ((record.class_code == 1U) && (record.type == 1U) &&
+            (record.length != 4U)) {
             return false;
         }
-        type = read_be16(&packet[offset]);
-        class_code = read_be16(&packet[offset + 2U]);
-        data_length = read_be16(&packet[offset + 8U]);
-        offset += 10U;
-        if ((size_t)data_length > (length - offset)) {
+        if ((record.class_code == 1U) && (record.type == 5U)) {
+            struct dns_name alias;
+            if (!dns_expand(packet, length, record.data, &alias, &consumed) ||
+                (consumed != (size_t)record.length)) {
+                return false;
+            }
+        }
+    }
+    if (offset != length) {
+        return false;
+    }
+    /* Follow only owner-matching A/CNAME records in the answer section.
+     * Bounded rescans permit ordinary out-of-order CNAME chains, without
+     * accepting unrelated A records or treating additional glue as an answer. */
+    for (hop = 0U; hop <= NET_DNS_MAX_POINTER_DEPTH; ++hop) {
+        struct dns_name alias;
+        bool have_alias = false;
+        uint32_t candidate = 0U;
+        offset = answer_start;
+        for (index = 0U; index < (uint32_t)answers; ++index) {
+            struct dns_name target;
+            if (!dns_read_record(packet, length, &offset, &record)) {
+                return false;
+            }
+            if ((record.class_code != 1U) ||
+                !dns_name_equal(&wanted, &record.owner)) {
+                continue;
+            }
+            if (record.type == 1U) {
+                uint32_t value = read_be32(&packet[record.data]);
+                if (candidate == 0U) {
+                    candidate = value;
+                }
+            } else if (record.type == 5U) {
+                if (!dns_expand(packet, length, record.data, &target, &consumed) ||
+                    (consumed != (size_t)record.length) ||
+                    (have_alias && !dns_name_equal(&alias, &target))) {
+                    return false;
+                }
+                alias = target;
+                have_alias = true;
+            }
+        }
+        if (have_alias && (candidate != 0U)) {
             return false;
         }
-        if ((type == 1U) && (class_code == 1U) && (data_length == 4U)) {
-            *address = read_be32(&packet[offset]);
-            return *address != 0U;
+        if (candidate != 0U) {
+            *address = candidate;
+            return true;
         }
-        offset += (size_t)data_length;
+        if (!have_alias || dns_name_equal(&wanted, &alias)) {
+            return false;
+        }
+        wanted = alias;
     }
     return false;
 }
@@ -1033,7 +1182,8 @@ static bool resolve_dns(const char *host, size_t host_length,
             (udp.destination_port != source_port)) {
             continue;
         }
-        if (parse_dns_answer(udp.payload, udp.payload_length, id, address)) {
+        if (net_dns_parse_answer(udp.payload, udp.payload_length, id,
+                                 host, host_length, address)) {
             return true;
         }
     }

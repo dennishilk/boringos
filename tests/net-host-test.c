@@ -137,6 +137,60 @@ static void test_polled_clock(void) {
     fake_counter_available = true;
 }
 
+static void test_dns_answer(void) {
+    /* Independent DNS wire fixtures: one A/IN question, compressed owner. */
+    const uint8_t direct[] = {
+        0x12U, 0x34U, 0x81U, 0x80U, 0U, 1U, 0U, 1U, 0U, 0U, 0U, 0U,
+        4U, 'E', 'c', 'H', 'o', 4U, 't', 'e', 's', 't', 0U, 0U, 1U, 0U, 1U,
+        0xc0U, 12U, 0U, 1U, 0U, 1U, 0U, 0U, 0U, 60U, 0U, 4U, 192U, 0U, 2U, 80U
+    };
+    /* A for target.test precedes CNAME echo.test -> target.test. */
+    const uint8_t alias[] = {
+        0x12U, 0x34U, 0x81U, 0x80U, 0U, 1U, 0U, 2U, 0U, 0U, 0U, 0U,
+        4U, 'e', 'c', 'h', 'o', 4U, 't', 'e', 's', 't', 0U, 0U, 1U, 0U, 1U,
+        6U, 't', 'a', 'r', 'g', 'e', 't', 0xc0U, 17U,
+        0U, 1U, 0U, 1U, 0U, 0U, 0U, 60U, 0U, 4U, 192U, 0U, 2U, 80U,
+        0xc0U, 12U, 0U, 5U, 0U, 1U, 0U, 0U, 0U, 60U, 0U, 2U, 0xc0U, 27U
+    };
+    uint8_t mutated[sizeof(alias)] = {0};
+    uint32_t address = 0U;
+    size_t i;
+    check(net_dns_parse_answer(direct, sizeof(direct), 0x1234U,
+                               "echo.test", 9U, &address) &&
+          (address == 0xc0000250U), "DNS direct A and case-insensitive question");
+    address = 0U;
+    check(!net_dns_parse_answer(direct, sizeof(direct), 0x1234U,
+                                "other.test", 10U, &address) && (address == 0U),
+          "DNS unrelated question rejected without result");
+    check(!net_dns_parse_answer(direct, sizeof(direct), 0x1235U,
+                                "echo.test", 9U, &address), "DNS wrong transaction rejected");
+    for (i = 0U; i < sizeof(direct); ++i) {
+        mutated[i] = direct[i];
+    }
+    mutated[28] = 17U; /* Owner points to test, not echo.test. */
+    check(!net_dns_parse_answer(mutated, sizeof(direct), 0x1234U,
+                                "echo.test", 9U, &address), "DNS unrelated owner rejected");
+    mutated[28] = 12U;
+    mutated[7] = 2U; /* Missing second answer must not be hidden by first A. */
+    check(!net_dns_parse_answer(mutated, sizeof(direct), 0x1234U,
+                                "echo.test", 9U, &address), "DNS truncated following record rejected");
+    address = 0U;
+    check(net_dns_parse_answer(alias, sizeof(alias), 0x1234U,
+                               "echo.test", 9U, &address) &&
+          (address == 0xc0000250U), "DNS bounded out-of-order CNAME resolves matching A");
+    for (i = 0U; i < sizeof(alias); ++i) {
+        mutated[i] = alias[i];
+    }
+    mutated[sizeof(alias) - 1U] = 12U;
+    address = 0U;
+    check(!net_dns_parse_answer(mutated, sizeof(alias), 0x1234U,
+                                "echo.test", 9U, &address) && (address == 0U),
+          "DNS self-referential CNAME rejected");
+    mutated[sizeof(alias) - 1U] = (uint8_t)(sizeof(alias) - 2U);
+    check(!net_dns_parse_answer(mutated, sizeof(alias), 0x1234U,
+                                "echo.test", 9U, &address), "DNS looping compression rejected");
+}
+
 int main(void) {
     uint32_t ip = 0U;
     const uint8_t iphdr[20] = {
@@ -176,6 +230,7 @@ int main(void) {
     check(!net_dns_skip_name(dns, 1U, 1U, &consumed),
           "dns offset bounds");
 
+    test_dns_answer();
     test_polled_clock();
 
     if (failures != 0U) {

@@ -1,5 +1,12 @@
 # Development chronicle
 
+## 28 December 2026 – Versioned website data source
+Project status, roadmap, chronicle and authentic QEMU captures now
+live in the BoringOS repository. The JSON exporter distinguishes source
+commit, historical hardware acceptance and verified CI builds; actual
+CI ZIP import passed. [28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/f9afc2710f940f0a12f39da5f89430f78bcf52ac).
+No changes to the website repository or server.
+
 ## 27 December 2026 – Live ISO: fail-closed safety
 Four damaged copies (missing root module, wrong tag, corrupt BoringFS and
 invalid PID 1 ELF) reached explicit kernel rejection in QEMU. Valid writable

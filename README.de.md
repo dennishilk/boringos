@@ -201,9 +201,12 @@ Shell ist in QEMU gegen das virtuelle Gateway getestet, einschließlich eines
 nicht erreichbaren ARP-Ziels, erneuter erfolgreicher Kommunikation nach dem
 Fehler und eines isolierten Links ohne DHCP. Die Zeitgrenzen nutzen den
 vorhandenen PIT-Zähler unabhängig von Interrupts während des Systemaufrufs.
-Details: [M69-Netzwerkvertrag](docs/m69-networking.md). DNS durchgängig und
-physisches Ethernet sind noch nicht bestätigt; TCP, allgemeine Sockets und
-Webzugriff sind nicht implementiert. Die physische M68-Referenz bleibt erhalten.
+Details: [M69-Netzwerkvertrag](docs/m69-networking.md). Ein separater
+isolierter E1000-QEMU-Test belegt DNS-A-Auflösung über den per DHCP erhaltenen
+Resolver, begrenzte CNAME-Ketten, die Ablehnung fremder Fragen/Antwortnamen
+und begrenzte DNS-/ICMP-Timeouts mit anschließender Erholung. Physisches Ethernet
+und öffentliches Internet sind noch nicht bestätigt; TCP, allgemeine Sockets
+und Webzugriff sind nicht implementiert. Die physische M68-Referenz bleibt erhalten.
 
 ## Aktuelle Grenzen
 
