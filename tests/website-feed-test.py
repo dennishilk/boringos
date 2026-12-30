@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline schema, provenance, fail-closed and backward compatibility tests."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -26,7 +26,7 @@ class WebsiteTests(unittest.TestCase):
         self.snapshot = e.read_json(e.WEB / "build-info.json")
         self.screens = e.read_json(e.WEB / "screenshots/index.json")
         self.head = e.git("rev-parse", "HEAD")
-        self.now = datetime(2026, 12, 28, tzinfo=timezone.utc)
+        self.now = e.timestamp(self.snapshot["artifact"]["expires_at"]) - timedelta(seconds=1)
         self.commit = {"sha": self.head, "date": "2026-12-28T05:00:00Z",
                        "subject": "test fixture", "url": e.BASE + "/commit/" + self.head}
 
@@ -49,7 +49,7 @@ class WebsiteTests(unittest.TestCase):
 
     def test_future_expiry_and_missing_new_build(self):
         self.assertTrue(self.feed()["artifact_within_retention_window"])
-        later = datetime(2027, 2, 1, tzinfo=timezone.utc)
+        later = e.timestamp(self.snapshot["artifact"]["expires_at"]) + timedelta(seconds=1)
         self.assertFalse(self.feed(now=later)["artifact_within_retention_window"])
         self.assertEqual(self.feed(now=later)["latest_verified_live_build"]["commit"], self.snapshot["commit"])
 
@@ -73,7 +73,7 @@ class WebsiteTests(unittest.TestCase):
         sha256 = hashlib.sha256(iso).hexdigest()
         data = {"schema_version": 1, "kind": "live-ci-evidence", "repository": e.REPO,
                 "source_tree": "clean", "commit": self.head, "kernel_version": "0.0.62-dev",
-                "built_utc": "2026-12-28T06:00:00Z",
+                "built_utc": (e.timestamp(self.snapshot["built_utc"]) + timedelta(seconds=1)).isoformat(),
                 "iso": {"name": "BoringOS-Live.iso", "size_bytes": len(iso), "sha256": sha256},
                 "tests": self.snapshot["tests"],
                 "workflow": {"run_id": 123, "event": "push", "name": "BoringOS Live ISO",
@@ -103,6 +103,9 @@ class WebsiteTests(unittest.TestCase):
             self.assertTrue(feed["latest_live_build_matches_head"])
             self.assertEqual(feed["latest_verified_live_build"]["artifact"]["id"], 456)
             self.assertEqual(feed["project"]["evidence"]["commit"], self.status["evidence"]["commit"])
+            older = {**actual, "built_utc": (e.timestamp(self.snapshot["built_utc"])
+                                             - timedelta(seconds=1)).isoformat()}
+            self.assertEqual(self.feed(ci=older)["latest_verified_live_build"], self.snapshot)
 
     def test_reject_mismatch_pending_expired_or_corrupt_archive(self):
         with tempfile.TemporaryDirectory() as folder:

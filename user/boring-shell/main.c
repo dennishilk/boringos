@@ -11,7 +11,7 @@
 #define BORING_SHELL_ESCAPE_MAX 8U
 #define BORING_SHELL_HISTORY_CAPACITY 16U
 #define BORING_SHELL_COMMAND_NAME_CAPACITY 16U
-#define BORING_SHELL_COMMAND_COUNT 21U
+#define BORING_SHELL_COMMAND_COUNT 22U
 #define BORING_SHELL_PROMPT_CAPACITY \
     (BORING_SYSTEM_USERNAME_CAPACITY + BORING_SYSTEM_HOSTNAME_CAPACITY + \
      BORING_SYSCALL_CWD_MAX + 8U)
@@ -42,7 +42,7 @@ static const char shell_command_names[BORING_SHELL_COMMAND_COUNT]
                                      [BORING_SHELL_COMMAND_NAME_CAPACITY] = {
     "help", "ls", "mkdir", "rmdir", "cd", "touch", "write", "rm",
     "clear", "pwd", "echo", "hostname", "uname", "whoami",
-    "ps", "history", "ping", "reboot", "shutdown", "exit", "logout"
+    "ps", "history", "ping", "udp", "reboot", "shutdown", "exit", "logout"
 };
 
 static void shell_exit_failure(void) __attribute__((noreturn));
@@ -1184,6 +1184,7 @@ static bool shell_command_help(const char *argument) {
            shell_write_text("  uname hostname whoami ps reboot shutdown\r\n") &&
            shell_write_text("\r\nNetworking:\r\n") &&
            shell_write_text("  ping <IPv4|hostname>\r\n") &&
+           shell_write_text("  udp <IPv4|hostname> <port> <rx-max> <text>\r\n") &&
            shell_write_text("\r\nPrograms (/bin):\r\n") &&
            shell_write_text("  boringfetch cat\r\n");
 }
@@ -1676,6 +1677,74 @@ static bool shell_command_ping(const char *argument) {
            shell_write_text("% packet loss\r\n");
 }
 
+static bool shell_command_udp(char *argument) {
+    /* The shell has a single guarded stack page; keep the datagram in BSS. */
+    static struct boring_net_udp_exchange request;
+    char *host, *rest, *port, *tail, *capacity, *payload;
+    uint32_t value = 0U;
+    size_t index, length;
+    long result;
+
+    if (!shell_split(argument, &host, &rest) ||
+        !shell_split(rest, &port, &tail) ||
+        !shell_split(tail, &capacity, &payload) || !shell_single_argument(host) ||
+        !shell_single_argument(port) || !shell_single_argument(capacity)) {
+        return shell_write_text("udp: usage: udp <IPv4|hostname> <port> <rx-max> <text>\r\n");
+    }
+    for (index = 0U; port[index] != '\0'; ++index) {
+        if ((port[index] < '0') || (port[index] > '9') || (value > 6553U)) {
+            return shell_write_text("udp: invalid port\r\n");
+        }
+        value = value * 10U + (uint32_t)(port[index] - '0');
+    }
+    if ((value == 0U) || (value > 65535U)) {
+        return shell_write_text("udp: invalid port\r\n");
+    }
+    length = boring_strlen(payload);
+    if (length > BORING_NET_UDP_MAX) {
+        return shell_write_text("udp: payload too large\r\n");
+    }
+    request.abi_version = BORING_NET_UDP_ABI_VERSION;
+    request.port = (uint16_t)value;
+    request.tx_length = (uint16_t)length;
+    value = 0U;
+    for (index = 0U; capacity[index] != '\0'; ++index) {
+        if ((capacity[index] < '0') || (capacity[index] > '9') ||
+            (value > BORING_NET_UDP_MAX)) {
+            return shell_write_text("udp: invalid receive capacity\r\n");
+        }
+        value = value * 10U + (uint32_t)(capacity[index] - '0');
+    }
+    if (value > BORING_NET_UDP_MAX) {
+        return shell_write_text("udp: invalid receive capacity\r\n");
+    }
+    request.rx_capacity = (uint16_t)value;
+    for (index = 0U; index < length; ++index) {
+        request.bytes[index] = (uint8_t)payload[index];
+    }
+    result = boring_net_udp_exchange(host, boring_strlen(host), &request);
+    if (result == -(long)BORING_SYSCALL_ETIMEDOUT) {
+        return shell_write_text("udp: response timeout\r\n");
+    }
+    if (result == -(long)BORING_SYSCALL_EMSGSIZE) {
+        return shell_write_text("udp: response too large\r\n");
+    }
+    if (result < 0L || result > (long)BORING_NET_UDP_MAX) {
+        return shell_write_text("udp: exchange failed\r\n");
+    }
+    /* Untrusted network payload must not become terminal escape sequences. */
+    if (!shell_write_text("UDP reply ") ||
+        !shell_write_u64((uint64_t)result) || !shell_write_text(" bytes (hex):")) {
+        return false;
+    }
+    for (index = 0U; index < (size_t)result; ++index) {
+        if (!shell_write_text(" ") || !shell_write_hex_u8(request.bytes[index])) {
+            return false;
+        }
+    }
+    return shell_write_text("\r\n");
+}
+
 static bool shell_command_power(const char *command,
                                 const char *argument,
                                 uint32_t action) {
@@ -1760,6 +1829,9 @@ static bool shell_execute_line(char *line) {
     }
     if (shell_text_equals(command, "history")) {
         return shell_command_history(argument);
+    }
+    if (shell_text_equals(command, "udp")) {
+        return shell_command_udp(argument);
     }
     if (shell_text_equals(command, "ping")) {
         return shell_command_ping(argument);

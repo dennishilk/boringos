@@ -230,6 +230,28 @@ int main(void) {
     check(!net_dns_skip_name(dns, 1U, 1U, &consumed),
           "dns offset bounds");
 
+    {
+        struct boring_net_udp_exchange request = {0};
+        size_t received = 99U;
+        check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST, "UDP ABI rejects invalid version");
+        request.abi_version = BORING_NET_UDP_ABI_VERSION;
+        request.port = 9000U;
+        request.tx_length = BORING_NET_UDP_MAX + 1U;
+        check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST, "UDP oversized transmit rejected");
+        request.tx_length = 1U;
+        request.rx_capacity = BORING_NET_UDP_MAX + 1U;
+        check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST, "UDP oversized receive rejected");
+        request.rx_capacity = BORING_NET_UDP_MAX;
+        request.reserved = 1U;
+        check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST, "UDP reserved field rejected");
+        request.reserved = 0U;
+        check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_NO_DEVICE && received == 0U, "UDP missing NIC returns error");
+    }
     test_dns_answer();
     test_polled_clock();
 

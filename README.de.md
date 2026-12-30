@@ -208,6 +208,12 @@ und begrenzte DNS-/ICMP-Timeouts mit anschließender Erholung. Physisches Ethern
 und öffentliches Internet sind noch nicht bestätigt; TCP, allgemeine Sockets
 und Webzugriff sind nicht implementiert. Die physische M68-Referenz bleibt erhalten.
 
+Die native Laufzeit bietet außerdem einen begrenzten synchronen UDP-Austausch
+(`boring_net_udp_exchange`, Beispiel: `udp <IPv4|hostname> <port> <rx-max> <text>`).
+Er sendet ein IPv4-Unicast-Datagramm und liefert eine passende Antwort oder einen
+definierten Fehler. Das ist kein persistenter Socket, Hintergrundempfang oder
+Nachweis paralleler Netzwerkkommunikation. Details: [UDP-Vertrag](docs/m69-networking.md#native-synchronous-udp-exchange).
+
 ## Aktuelle Grenzen
 
 - gehaltenes Tastatur-Typematic/Key-Repeat auf der physischen USB-Tastatur ist weiterhin ungelöst und bewusst für späteres Input-Polish geparkt;

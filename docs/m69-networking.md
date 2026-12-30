@@ -107,7 +107,7 @@ virtual address `10.0.2.99`, requires the shell to report a failure after the
 1500 ms ARP deadline (with host scheduling tolerance), and requires another
 successful gateway ping. A separate boot with an E1000 connected only to an
 isolated QEMU hub checks the missing-DHCP 3000 ms deadline and shell recovery.
-DNS and silent ICMP end-to-end paths still need separate focused acceptance.
+DNS and silent ICMP end-to-end paths are covered by the separate offline acceptance below.
 
 On the October baseline `d75865a3022e698849b37fbf5bf615ef30b96a7f`, the
 new ARP-failure regression timed out waiting for the next prompt. With the
@@ -202,3 +202,59 @@ fremder Antwortname werden abgewiesen; erfolgreiches ARP ohne ICMP-
 Antwort liefert vier Zeitüberschreitungen. Die Shell erholt sich nach
 jedem Fehler. Das ist weder ein physischer Hardwaretest noch DNSSEC
 oder ein Test öffentlichen Internets.
+
+## Native synchronous UDP exchange
+
+Syscall 47, `BORING_SYS_NET_UDP_EXCHANGE`, is an intentionally narrow
+first application interface. The native runtime call
+`boring_net_udp_exchange(host, host_length, &request)` accepts a numeric
+IPv4 address or bounded DNS name and a version-1 in/out structure:
+nonzero remote port, transmit length and receive capacity each 0–1472,
+reserved field zero, byte array. A nonnegative return is the exact
+received length (including zero); only those payload bytes are replaced.
+The kernel validates the entire writable structure and copies input
+before network activity; malformed fields return EINVAL, no supported
+NIC ENOTSUP, DHCP/link/ARP failure ENETUNREACH, DNS failure ENOENT,
+silence ETIMEDOUT, too-small receive capacity EMSGSIZE (no truncation or
+partial copy), and driver/clock errors EIO. After sending, the polled PIT
+limits response waiting to 2500 ms; DHCP, DNS and ARP have their existing
+separate bounded setup deadlines. No reply is guaranteed by UDP.
+
+`udp <IPv4|hostname> <port> <rx-max> <text>` is a native shell example;
+omit text for an empty datagram. The CLI displays response hex rather
+than interpreting untrusted terminal control codes. The shell's datagram
+buffer lives in its private BSS to preserve its one-page guarded stack;
+the kernel uses its trusted syscall stack. There is no per-process socket
+state or resource to leak on exit: each call owns the polled NIC until it
+returns on the existing single-CPU interrupt-masked syscall path.
+Application source ports advance through 32768–49151, disjoint from DNS
+49152–65535 and DHCP 67/68. The receive path checks IP addresses, source and
+destination ports, local destination MAC, UDP length/checksum and IPv4
+header checksum/fragment constraints using the existing packet parser.
+IPv4 zero UDP checksum is legal. The port sequence wraps; correlation is
+not authentication and stale packets cannot in general be distinguished
+from valid replies after reuse. No retries, fragmentation, listen,
+concurrent descriptors, asynchronous reception or TCP. Independent
+sockets will require common RX dispatch and bounded kernel-owned queues.
+
+The existing isolated E1000 acceptance adds real application datagrams:
+a binary response after five deliberately mismatching/malformed replies,
+zero-length and 1472-byte response, short capacity, silence, stale port after timeout,
+directed broadcast rejection and a successful DNS/ping on the same guest.
+The peer records actual source ports, requests and individual responses
+alongside exact shell output. This is virtual acceptance only, not public
+Internet, physical Ethernet or the graphical desktop networking path.
+
+**Deutsch:** Der native Systemaufruf 47 sendet pro Aufruf genau ein
+IPv4-Unicast-Datagramm und empfängt höchstens eine passende Antwort
+(0–1472 Bytes). Die Antwort ersetzt nur die empfangenen Bytes im
+Anwendungspuffer. Fehlende Antwort nach 2500 ms und zu kleiner
+Empfangspuffer liefern unterschiedliche Fehler; DHCP, ARP und DNS
+haben separate begrenzte Wartezeiten. Der Shell-Befehl zeigt Bytes
+hexadezimal, damit fremde Antworten keine Steuersequenzen auslösen.
+Der isolierte QEMU-Test prüft falsche Adressen/Ports, Prüfsummen,
+Fragmente, leere Antworten, ausbleibende Antworten und Erholung.
+Das ist bewusst noch kein allgemeiner Socket; für mehrere offene
+Verbindungen braucht es später einen gemeinsamen Empfangsverteiler.
+Physische Netzwerkkarten, öffentliches Internet und Desktop-Netzwerk
+sind nicht abgenommen.

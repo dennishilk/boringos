@@ -45,6 +45,9 @@
 #define NET_ARP_TIMEOUT_MS 1500U
 #define NET_DNS_TIMEOUT_MS 2500U
 #define NET_PING_TIMEOUT_MS 1500U
+#define NET_APP_UDP_TIMEOUT_MS 2500U
+#define NET_APP_UDP_PORT_BASE 32768U
+#define NET_APP_UDP_PORT_MASK 0x3fffU
 /* Sample the polled PIT frequently even when the receive ring is empty. */
 #define NET_POLL_SPIN_BUDGET 16U
 #define NET_DNS_MAX_POINTER_DEPTH 8U
@@ -94,6 +97,7 @@ static struct e1000_info nic_info;
 static size_t arp_replace;
 static uint16_t ipv4_identification;
 static uint16_t dns_sequence;
+static uint16_t app_udp_sequence;
 static uint32_t dhcp_sequence;
 static bool network_initialized;
 
@@ -1378,4 +1382,81 @@ enum net_result net_ping_host(const char *host, size_t host_length,
         }
     }
     return NET_RESULT_OK;
+}
+
+/* Single synchronous exchange, not a socket. The existing network syscalls
+ * run on the trusted syscall stack with interrupts masked; no other caller
+ * can concurrently own the single polled NIC receive ring. */
+enum net_result net_udp_exchange(const char *host, size_t host_length,
+                                 struct boring_net_udp_exchange *request,
+                                 size_t *received) {
+    enum net_result init_result;
+    uint32_t address;
+    uint16_t source_port;
+    uint8_t mac[6];
+    struct timer_poll_clock clock;
+
+    if ((host == NULL) || (host_length == 0U) ||
+        (host_length > BORING_NET_HOST_MAX) || (request == NULL) ||
+        (received == NULL) || (request->abi_version != BORING_NET_UDP_ABI_VERSION) ||
+        (request->reserved != 0U) || (request->port == 0U) ||
+        (request->tx_length > BORING_NET_UDP_MAX) ||
+        (request->rx_capacity > BORING_NET_UDP_MAX)) {
+        return NET_RESULT_INVALID_HOST;
+    }
+    *received = 0U;
+    init_result = initialize_network();
+    if (init_result != NET_RESULT_OK) {
+        return init_result;
+    }
+    if (!configure_dhcp()) {
+        return NET_RESULT_DHCP_FAILED;
+    }
+    if (!net_parse_ipv4_literal(host, host_length, &address) &&
+        !resolve_dns(host, host_length, &address)) {
+        return NET_RESULT_DNS_FAILED;
+    }
+    /* No multicast, broadcasts, loopback, this host or class-E destinations.
+     * Reject directed broadcast/network on the directly connected subnet. */
+    if (((address >> 24U) == 0U) || ((address >> 24U) == 127U) ||
+        ((address >> 28U) >= 14U) || (address == config.address) ||
+        (((address & config.subnet_mask) == (config.address & config.subnet_mask)) &&
+         ((~config.subnet_mask > 1U) &&
+          (((address & ~config.subnet_mask) == 0U) ||
+           ((address & ~config.subnet_mask) == ~config.subnet_mask))))) {
+        return NET_RESULT_INVALID_HOST;
+    }
+    if (!resolve_mac(address, mac)) {
+        return NET_RESULT_NO_ROUTE;
+    }
+    /* Distinct range from DHCP and DNS; a new port each exchange until wrap.
+     * This correlates responses, not cryptographic authentication. */
+    source_port = (uint16_t)(NET_APP_UDP_PORT_BASE +
+                            (app_udp_sequence++ & NET_APP_UDP_PORT_MASK));
+    if (!send_udp(mac, config.address, address, source_port, request->port,
+                  request->bytes, request->tx_length) ||
+        !timer_poll_start(&clock)) {
+        return NET_RESULT_DRIVER_ERROR;
+    }
+    while (!timer_poll_expired(&clock, NET_APP_UDP_TIMEOUT_MS)) {
+        struct net_udp_view udp;
+        size_t length = 0U;
+        if (!poll_frame(&length)) {
+            return NET_RESULT_DRIVER_ERROR;
+        }
+        if ((length == 0U) || !bytes_equal(frame_buffer, nic_info.mac, 6U) ||
+            !parse_udp(frame_buffer, length, &udp) ||
+            (udp.source_ip != address) || (udp.destination_ip != config.address) ||
+            (udp.source_port != request->port) ||
+            (udp.destination_port != source_port)) {
+            continue;
+        }
+        if (udp.payload_length > request->rx_capacity) {
+            return NET_RESULT_MESSAGE_SIZE;
+        }
+        bytes_copy(request->bytes, udp.payload, udp.payload_length);
+        *received = udp.payload_length;
+        return NET_RESULT_OK;
+    }
+    return clock.valid ? NET_RESULT_TIMEOUT : NET_RESULT_DRIVER_ERROR;
 }

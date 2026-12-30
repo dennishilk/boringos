@@ -744,6 +744,56 @@ static uint64_t syscall_net_ping(uint64_t user_host,
     }
 }
 
+static uint64_t syscall_net_udp_exchange(uint64_t user_host,
+                                          uint64_t host_length,
+                                          uint64_t user_request) {
+    char host[BORING_NET_HOST_MAX + 1U];
+    struct boring_net_udp_exchange request;
+    size_t received = 0U;
+    enum net_result network_result;
+    int copy_error;
+
+    /* Validate the entire in/out buffer before sending any packet. */
+    if (!syscall_user_range_accessible((uintptr_t)user_request,
+                                      sizeof(request), true) ||
+        !syscall_copy_from_user(&request, (uintptr_t)user_request, sizeof(request))) {
+        return syscall_error(BORING_SYSCALL_EFAULT);
+    }
+    copy_error = syscall_copy_explicit_string(
+        user_host, host_length, (size_t)BORING_NET_HOST_MAX, host);
+    if (copy_error != 0) {
+        return syscall_error(copy_error);
+    }
+    network_result = net_udp_exchange(host, (size_t)host_length, &request, &received);
+    switch (network_result) {
+        case NET_RESULT_OK:
+            if ((received != 0U) &&
+                !syscall_copy_to_user((uintptr_t)user_request +
+                                      offsetof(struct boring_net_udp_exchange, bytes),
+                                      request.bytes, received)) {
+                return syscall_error(BORING_SYSCALL_EFAULT);
+            }
+            return received;
+        case NET_RESULT_NO_DEVICE:
+        case NET_RESULT_UNSUPPORTED_DEVICE:
+            return syscall_error(BORING_SYSCALL_ENOTSUP);
+        case NET_RESULT_LINK_DOWN:
+        case NET_RESULT_DHCP_FAILED:
+        case NET_RESULT_NO_ROUTE:
+            return syscall_error(BORING_SYSCALL_ENETUNREACH);
+        case NET_RESULT_DNS_FAILED:
+            return syscall_error(BORING_SYSCALL_ENOENT);
+        case NET_RESULT_INVALID_HOST:
+            return syscall_error(BORING_SYSCALL_EINVAL);
+        case NET_RESULT_TIMEOUT:
+            return syscall_error(BORING_SYSCALL_ETIMEDOUT);
+        case NET_RESULT_MESSAGE_SIZE:
+            return syscall_error(BORING_SYSCALL_EMSGSIZE);
+        default:
+            return syscall_error(BORING_SYSCALL_EIO);
+    }
+}
+
 static int syscall_copy_launch_arguments(
     uint64_t user_argv,
     uint64_t raw_argc,
@@ -2656,6 +2706,9 @@ void x86_64_syscall_dispatch(struct x86_64_syscall_frame *frame) {
             break;
         case BORING_SYS_NET_PING:
             result = syscall_net_ping(frame->rdi, frame->rsi, frame->rdx);
+            break;
+        case BORING_SYS_NET_UDP_EXCHANGE:
+            result = syscall_net_udp_exchange(frame->rdi, frame->rsi, frame->rdx);
             break;
         default:
             result = syscall_error(BORING_SYSCALL_ENOSYS);

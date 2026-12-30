@@ -277,6 +277,20 @@ long boring_system_control(uint32_t action) {
     return 0L;
 }
 
+long boring_net_udp_exchange(const char *host, size_t host_length,
+                             struct boring_net_udp_exchange *request) {
+    if ((host == NULL) || (host_length != strlen(host)) || (request == NULL) ||
+        (request->abi_version != BORING_NET_UDP_ABI_VERSION) ||
+        (request->port != 9000U) || (request->rx_capacity != 3U) || (request->tx_length != 3U) ||
+        (memcmp(request->bytes, "abc", 3U) != 0)) {
+        return -(long)BORING_SYSCALL_EINVAL;
+    }
+    request->bytes[0] = 0x00U;
+    request->bytes[1] = 0x1bU;
+    request->bytes[2] = 0xffU;
+    return 3L;
+}
+
 long boring_net_ping(const char *host, size_t host_length,
                      struct boring_net_ping_result *result) {
     size_t index;
@@ -523,6 +537,18 @@ int main(void) {
                      "ping prints packet summary");
     }
 
+    {
+        char udp_line[] = "udp echo.boring.test 9000 3 abc";
+        char bad_line[] = "udp echo.boring.test 65536 3 abc";
+        mock_output_length = 0U;
+        mock_output[0] = '\0';
+        test_require(shell_execute_line(udp_line) &&
+                     strstr(mock_output, "UDP reply 3 bytes (hex): 00 1B FF") != NULL,
+                     "UDP native API command and escape-safe binary output");
+        test_require(shell_execute_line(bad_line) &&
+                     strstr(mock_output, "udp: invalid port") != NULL,
+                     "UDP port validation");
+    }
     {
         char reboot_line[] = "reboot";
         char shutdown_line[] = "shutdown";

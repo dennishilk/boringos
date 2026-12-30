@@ -15,11 +15,18 @@ enum net_result {
     NET_RESULT_LINK_DOWN,
     NET_RESULT_DHCP_FAILED,
     NET_RESULT_DNS_FAILED,
-    NET_RESULT_INVALID_HOST
+    NET_RESULT_INVALID_HOST,
+    NET_RESULT_TIMEOUT,
+    NET_RESULT_MESSAGE_SIZE,
+    NET_RESULT_NO_ROUTE
 };
 
 enum net_result net_ping_host(const char *host, size_t host_length,
                               struct boring_net_ping_result *result);
+
+enum net_result net_udp_exchange(const char *host, size_t host_length,
+                                 struct boring_net_udp_exchange *request,
+                                 size_t *received);
 
 /* Pure bounded parsers/checksums are public for host-side hostile-packet tests. */
 uint16_t net_checksum(const uint8_t *data, size_t length);

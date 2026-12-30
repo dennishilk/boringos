@@ -317,6 +317,18 @@ long boring_system_control(uint32_t action) {
     return result;
 }
 
+long boring_net_udp_exchange(const char *host, size_t host_length,
+                             struct boring_net_udp_exchange *request) {
+    long result;
+    __asm__ volatile(
+        "syscall"
+        : "=a"(result)
+        : "a"((uint64_t)BORING_SYS_NET_UDP_EXCHANGE), "D"(host), "S"(host_length),
+          "d"(request)
+        : "rcx", "r11", "cc", "memory");
+    return result;
+}
+
 long boring_net_ping(const char *host, size_t host_length,
                      struct boring_net_ping_result *ping_result) {
     long result;

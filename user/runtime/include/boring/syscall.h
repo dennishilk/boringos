@@ -45,6 +45,8 @@ long boring_spawn(const char *path, size_t path_length,
                   const char *const argv[], size_t argc,
                   const struct boring_spawn_stdio *stdio_config);
 long boring_system_control(uint32_t action);
+long boring_net_udp_exchange(const char *host, size_t host_length,
+                             struct boring_net_udp_exchange *request);
 long boring_net_ping(const char *host, size_t host_length,
                      struct boring_net_ping_result *result);
 long boring_input_claim(void);

@@ -1,5 +1,14 @@
 # Entwicklungschronik
 
+## 29. Dezember 2026 – Native DNS-End-to-End-Abnahme
+Ein isolierter QEMU-E1000-Test mit eigenem DHCP/DNS-Peer belegt DNS-A
+und begrenzte CNAME-Auflösung mit anschließendem Ping. Eine zuvor
+akzeptierte Antwort mit passender ID, aber fremder Frage wird nun
+verworfen. DNS- und ICMP-Stille führen zu begrenzten Timeouts und
+anschließender Erholung. [28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/feaf93d493ea1315901262d18437d9afeb2af423);
+[QEMU-Nachweis](https://github.com/dennishilk/boringos/actions/runs/52456830211).
+Physisches Ethernet und öffentliches Internet bleiben unbestätigt.
+
 ## 28. Dezember 2026 – Versionierte Website-Datenquelle
 Projektstatus, Roadmap, Chronik und echte QEMU-Bilder liegen im
 BoringOS-Repository. Der JSON-Export trennt Quellcommit, historische

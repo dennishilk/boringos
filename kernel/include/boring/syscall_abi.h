@@ -54,6 +54,7 @@
 #define BORING_SYS_SYSTEM_CONTROL 44
 #define BORING_SYS_FRAMEBUFFER_PRESENT_REGION 45
 #define BORING_SYS_NET_PING 46
+#define BORING_SYS_NET_UDP_EXCHANGE 47
 
 #define BORING_SYSTEM_REBOOT 1U
 #define BORING_SYSTEM_POWEROFF 2U
@@ -62,6 +63,8 @@
 #define BORING_NET_PING_COUNT 4U
 #define BORING_NET_PING_ABI_VERSION 1U
 #define BORING_NET_RTT_TIMEOUT 0xffffffffU
+#define BORING_NET_UDP_MAX 1472U
+#define BORING_NET_UDP_ABI_VERSION 1U
 
 #define BORING_SYSCALL_DEBUG_WRITE_MAX 64
 #define BORING_SYSCALL_CONSOLE_IO_MAX 64
@@ -150,6 +153,8 @@
 #define BORING_SYSCALL_ENOMEM 16
 #define BORING_SYSCALL_EPIPE 17
 #define BORING_SYSCALL_ENETUNREACH 18
+#define BORING_SYSCALL_ETIMEDOUT 19
+#define BORING_SYSCALL_EMSGSIZE 20
 
 #ifndef __ASSEMBLER__
 
@@ -188,6 +193,16 @@ struct boring_process_info {
     uint32_t state;
     uint32_t reserved;
     char name[BORING_PROCESS_NAME_CAPACITY];
+};
+
+/* In/out buffer: only payload bytes are replaced on successful exchange. */
+struct boring_net_udp_exchange {
+    uint32_t abi_version;
+    uint16_t port;
+    uint16_t tx_length;
+    uint16_t rx_capacity;
+    uint16_t reserved;
+    uint8_t bytes[BORING_NET_UDP_MAX];
 };
 
 struct boring_net_ping_result {
@@ -381,6 +396,8 @@ _Static_assert(sizeof(struct boring_system_info) == 1024U,
                "BoringOS system-info ABI size must remain fixed");
 _Static_assert(sizeof(struct boring_process_info) == 56U,
                "BoringOS process snapshot ABI size must remain fixed");
+_Static_assert(BORING_SYS_NET_UDP_EXCHANGE == 47, "UDP syscall number");
+_Static_assert(sizeof(struct boring_net_udp_exchange) == 1484U, "UDP ABI size");
 _Static_assert(sizeof(struct boring_net_ping_result) == 60U,
                "BoringOS ping result ABI size must remain fixed");
 _Static_assert(sizeof(struct boring_dirent) == 272U,

@@ -101,6 +101,7 @@ class Peer:
         self.events = []
         self.mac = None
         self.xid = None
+        self.app_ports = []
 
     def record(self, kind, **fields):
         self.events.append(dict(kind=kind, **fields))
@@ -180,6 +181,50 @@ class Peer:
                     matching_owner=name != "badowner.boring.test",
                     cname=name == "alias.boring.test")
 
+    def application_udp(self, src, dst, sport, dport, data, dstmac):
+        require(src == LEASE and dst == ECHO and dstmac == MACS[ECHO] and
+                32768 <= sport < 49152 and dport == 9000,
+                "unexpected application UDP tuple")
+        require(sport not in self.app_ports, "application port reused")
+        self.app_ports.append(sport)
+        self.record("app-udp-request", source_port=sport, port=dport, payload=data.hex())
+        def reply(label, body, source=ECHO, source_port=9000, dest_port=sport,
+                  bad_checksum=False, fragment=False):
+            datagram = udp(source, LEASE, source_port, dest_port, body)
+            if bad_checksum:
+                correct = struct.unpack_from("!H", datagram, 6)[0]
+                damaged = correct ^ 0x8000 or 1
+                datagram = datagram[:6] + struct.pack("!H", damaged) + datagram[8:]
+            packet = ipv4(source, LEASE, 17, datagram)
+            if fragment:
+                header = packet[:6] + b"\x20\x00" + packet[8:10] + b"\0\0" + packet[12:20]
+                packet = header[:10] + struct.pack("!H", checksum(header)) + header[12:] + datagram
+            self.send(self.mac, MACS[source], 0x0800, packet)
+            self.record("app-udp-reply", label=label, destination_port=dest_port,
+                        source=ipstr(source), source_port=source_port, payload=body.hex())
+
+        if data == b"silence":
+            return
+        if data == b"check":
+            reply("wrong-ip", b"BAD", source=SILENT)
+            reply("wrong-source-port", b"BAD", source_port=9001)
+            reply("wrong-dest-port", b"BAD", dest_port=sport ^ 1)
+            reply("bad-checksum", b"BAD", bad_checksum=True)
+            reply("fragment", b"BAD", fragment=True)
+            reply("valid", b"\x00\x1b\xffOK")
+        elif data == b"":
+            reply("zero", b"")
+        elif data == b"max":
+            reply("max", bytes(i % 256 for i in range(1472)))
+        elif data == b"short":
+            reply("oversize", b"12345")
+        elif data == b"recovered":
+            require(len(self.app_ports) >= 2, "missing previous transaction")
+            reply("stale", b"BAD", dest_port=self.app_ports[-2])
+            reply("valid", b"OK")
+        else:
+            raise RuntimeError("unexpected application UDP payload")
+
     def frame(self, frame):
         require(14 <= len(frame) <= 1518, "invalid Ethernet frame")
         dstmac, srcmac = frame[:6], frame[6:12]
@@ -213,6 +258,8 @@ class Peer:
                 elif dport == 53:
                     require(dstmac == MACS[DNS], "DNS not using resolver ARP MAC")
                     self.dns(src, dst, sport, payload[8:])
+                elif dport == 9000:
+                    self.application_udp(src, dst, sport, dport, payload[8:], dstmac)
                 else:
                     raise RuntimeError("unexpected UDP port")
             elif proto == 1:
@@ -355,6 +402,40 @@ def main():
                 result, _, _ = command("echo m69-dns-shell-recovered")
                 require(re.search(r"^m69-dns-shell-recovered$", result, re.MULTILINE), "shell did not recover")
                 print("Same guest recovered after every failure: PASS", flush=True)
+
+                def exchange(text, expected, labels, timeout=False):
+                    result, events, elapsed = command(text)
+                    require(expected in result, f"UDP guest result mismatch: {result}")
+                    requests = events_of(events, "app-udp-request")
+                    require(len(requests) == 1, "expected exactly one guest UDP datagram")
+                    require([e["label"] for e in events_of(events, "app-udp-reply")] == labels,
+                            "UDP fixture mismatch")
+                    if timeout:
+                        require(2100 <= elapsed < 15000, "UDP deadline mismatch")
+                    return events, elapsed
+
+                events, elapsed = exchange("udp echo.boring.test 9000 5 check",
+                        "UDP reply 5 bytes (hex): 00 1B FF 4F 4B",
+                        ["wrong-ip", "wrong-source-port", "wrong-dest-port", "bad-checksum",
+                         "fragment", "valid"])
+                require([e["name"] for e in events_of(events, "dns-query")] == ["echo.boring.test"],
+                        "UDP hostname did not resolve")
+                print(f"Native UDP binary reply after five rejected packets: PASS ({elapsed} ms)", flush=True)
+                exchange("udp 192.0.2.80 9000 0", "UDP reply 0 bytes (hex):", ["zero"])
+                exchange("udp 192.0.2.80 9000 1472 max",
+                         "UDP reply 1472 bytes (hex):" + "".join(f" {i % 256:02X}" for i in range(1472)),
+                         ["max"])
+                exchange("udp 192.0.2.80 9000 2 short", "udp: response too large", ["oversize"])
+                _, elapsed = exchange("udp 192.0.2.80 9000 8 silence",
+                        "udp: response timeout", [], timeout=True)
+                print(f"Zero-length, MTU-limit, short buffer and bounded silent UDP: PASS ({elapsed} ms)", flush=True)
+                exchange("udp 192.0.2.80 9000 8 recovered",
+                        "UDP reply 2 bytes (hex): 4F 4B", ["stale", "valid"])
+                result, events, _ = command("udp 192.0.2.255 9000 8 check")
+                require("udp: exchange failed" in result and not events_of(events, "app-udp-request"),
+                        "directed broadcast was not rejected")
+                positive("echo.boring.test")
+                print("UDP recovery, stale-port isolation and DNS/ICMP regression: PASS", flush=True)
             finally:
                 (OUT / "serial.log").write_bytes(serial)
                 (OUT / "peer-events.json").write_text(json.dumps(peer.events, indent=2) + "\n")

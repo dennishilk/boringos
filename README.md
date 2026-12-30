@@ -206,6 +206,12 @@ resolution, rejects unrelated DNS questions/owners, and verifies bounded DNS
 and ICMP silence with recovery. Physical Ethernet and external Internet access
 remain unverified; TCP, generic sockets and web access are not implemented. The M68 physical reference remains unchanged.
 
+The native runtime also exposes a bounded synchronous UDP exchange
+(`boring_net_udp_exchange`, demo: `udp <IPv4|hostname> <port> <rx-max> <text>`).
+It sends one IPv4 unicast datagram and returns one matching reply or a
+defined error. It is not a persistent socket, background receive service,
+or a claim of concurrent networking. See the [UDP contract](docs/m69-networking.md#native-synchronous-udp-exchange).
+
 ## Current boundaries
 
 - held-key typematic repeat on the physical USB keyboard is still unresolved and intentionally parked for later input polish;
