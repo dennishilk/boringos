@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_source_commit": "feaf93d493ea1315901262d18437d9afeb2af423",
+  "reviewed_source_commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
   "items": [
     {
       "id": "live-safety",
@@ -24,6 +24,14 @@
       "title": {
         "de": "DNS-End-to-End und robuste Netzwerkfehlerpfade",
         "en": "End-to-end DNS and robust network failure paths"
+      }
+    },
+    {
+      "id": "udp-exchange",
+      "state": "completed",
+      "title": {
+        "de": "Nativer synchroner UDP-Datagrammaustausch",
+        "en": "Native synchronous UDP datagram exchange"
       }
     },
     {

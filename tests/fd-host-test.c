@@ -121,6 +121,71 @@ static bool standard_descriptors_ok(const struct kernel_fd_table *table) {
            (access == VFS_ACCESS_WRITE);
 }
 
+static bool udp_fd_contract(void) {
+    struct kernel_fd_table a = {0}, b = {0};
+    struct udp_handle handles[UDP_ENDPOINT_MAX], found, temporary;
+    struct udp_tuple tuples[UDP_ENDPOINT_MAX], tuple;
+    uint32_t fds[UDP_ENDPOINT_MAX], fd;
+    uint8_t bytes[3] = {0U, 1U, 2U}, output[3];
+    size_t i, n, got;
+    if (!kernel_fd_table_init(&a) || !kernel_fd_table_init(&b)) { return false; }
+    for (i = 0U; i < UDP_ENDPOINT_MAX; ++i) {
+        if (!udp_endpoint_open(0xc000020fU, 0xc0000250U, 9000U, &handles[i]) ||
+            !udp_endpoint_tuple(handles[i], &tuples[i]) ||
+            kernel_fd_install_udp(&a, handles[i], &fds[i]) != VFS_RESULT_OK) { return false; }
+        for (n = 0U; n < i; ++n) {
+            if (tuples[n].local_port == tuples[i].local_port) { return false; }
+        }
+        if (tuples[i].local_port < 16384U || tuples[i].local_port >= 32768U) { return false; }
+    }
+    if (udp_endpoint_open(1U, 2U, 3U, &temporary) ||
+        kernel_fd_get_udp(&b, fds[0], &found) ||
+        !kernel_fd_get_udp(&a, fds[0], &found) ||
+        found.generation != handles[0].generation ||
+        kernel_fd_clone_stdio(&a, fds[0], &b, 0U, VFS_ACCESS_READ) == VFS_RESULT_OK) {
+        return false;
+    }
+    /* Full queue drops newest, retains FIFO and copies scratch bytes. */
+    tuple = tuples[0];
+    for (i = 0U; i <= UDP_QUEUE_DEPTH; ++i) {
+        bytes[0] = (uint8_t)i;
+        if (!udp_endpoint_dispatch(&tuple, bytes, sizeof(bytes))) { return false; }
+    }
+    tuple.remote_port = 9001U;
+    if (udp_endpoint_dispatch(&tuple, bytes, sizeof(bytes)) ||
+        udp_endpoint_receive(handles[0], output, 1U, &got) != UDP_QUEUE_SMALL ||
+        udp_endpoint_receive(handles[1], output, sizeof(output), &got) != UDP_QUEUE_EMPTY) {
+        return false;
+    }
+    for (i = 0U; i < UDP_QUEUE_DEPTH; ++i) {
+        if (udp_endpoint_receive(handles[0], output, sizeof(output), &got) != UDP_QUEUE_OK ||
+            got != sizeof(output) || output[0] != (uint8_t)i || output[1] != 1U ||
+            output[2] != 2U) { return false; }
+    }
+    if (udp_endpoint_receive(handles[0], output, sizeof(output), &got) != UDP_QUEUE_EMPTY ||
+        !udp_endpoint_dispatch(&tuples[0], NULL, 0U) ||
+        udp_endpoint_receive(handles[0], NULL, 0U, &got) != UDP_QUEUE_OK || got != 0U) { return false; }
+    if (kernel_fd_close(&a, fds[0]) != VFS_RESULT_OK ||
+        kernel_fd_get_udp(&a, fds[0], &found) || udp_endpoint_close(handles[0]) ||
+        !udp_endpoint_open(1U, 2U, 3U, &temporary) ||
+        kernel_fd_install_udp(&a, temporary, &fd) != VFS_RESULT_OK || fd != fds[0]) { return false; }
+    if (!kernel_fd_table_destroy(&a) || !kernel_fd_table_destroy(&b) ||
+        udp_endpoint_tuple(temporary, &tuple)) { return false; }
+    for (i = 1U; i < UDP_ENDPOINT_MAX; ++i) {
+        if (udp_endpoint_tuple(handles[i], &tuple)) { return false; }
+    }
+    /* Hold one live port across an entire allocation cycle and wrap. */
+    if (!udp_endpoint_open(1U, 2U, 3U, &handles[0]) ||
+        !udp_endpoint_tuple(handles[0], &tuples[0])) { return false; }
+    for (i = 0U; i < 16385U; ++i) {
+        if (!udp_endpoint_open(1U, 2U, 3U, &temporary) ||
+            !udp_endpoint_tuple(temporary, &tuple) || tuple.local_port == tuples[0].local_port ||
+            tuple.local_port < 16384U || tuple.local_port >= 32768U ||
+            !udp_endpoint_close(temporary)) { return false; }
+    }
+    return udp_endpoint_close(handles[0]);
+}
+
 int main(void) {
     struct kernel_fd_table parent = { 0 };
     struct kernel_fd_table child = { 0 };
@@ -242,6 +307,8 @@ int main(void) {
         return fail("descriptor teardown double-closed a handle");
     }
 
+    if (!udp_fd_contract()) { return fail("UDP ownership/queue/port contract failed"); }
+    (void)puts("UDP descriptor ownership, cleanup, FIFO, short-buffer, overflow and port wrap: PASS");
     (void)puts("fd-host-test: standard descriptors, bounds, slot reuse, independent offsets, access modes, child isolation and teardown passed.");
     return 0;
 }

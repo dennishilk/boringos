@@ -277,6 +277,16 @@ long boring_system_control(uint32_t action) {
     return 0L;
 }
 
+long boring_fd_close(uint32_t fd) { (void)fd; return -1L; }
+long boring_udp_connect(const char *host, size_t host_length, uint16_t port) {
+    (void)host; (void)host_length; (void)port; return -1L;
+}
+long boring_udp_send(uint32_t fd, const void *bytes, size_t length) {
+    (void)fd; (void)bytes; (void)length; return -1L;
+}
+long boring_udp_receive(uint32_t fd, void *bytes, size_t capacity) {
+    (void)fd; (void)bytes; (void)capacity; return -1L;
+}
 long boring_net_udp_exchange(const char *host, size_t host_length,
                              struct boring_net_udp_exchange *request) {
     if ((host == NULL) || (host_length != strlen(host)) || (request == NULL) ||

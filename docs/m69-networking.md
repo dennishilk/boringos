@@ -258,3 +258,58 @@ Das ist bewusst noch kein allgemeiner Socket; für mehrere offene
 Verbindungen braucht es später einen gemeinsamen Empfangsverteiler.
 Physische Netzwerkkarten, öffentliches Internet und Desktop-Netzwerk
 sind nicht abgenommen.
+
+## Connected native UDP endpoints
+
+Syscalls 48–50 add process-owned, connected UDP descriptors while keeping
+syscall 47 unchanged. `boring_udp_connect(host, host_length, port)` returns
+a normal FD for an IPv4 unicast peer; `boring_udp_send(fd, bytes, length)`
+and `boring_udp_receive(fd, bytes, capacity)` return exact datagram lengths
+(including zero) or a negative error. Use `boring_fd_close(fd)` to release
+the endpoint. Generic FD read/write, stdio cloning, listening, arbitrary
+bind, background receiving, scheduler integration, IPv6 and TCP are not
+supported for these endpoints. Allocation is limited to eight globally,
+independent of the existing per-process FD limit. FD table destruction
+also closes the endpoint; no inheritance. Host/port, lengths, FD owner,
+and writable output are validated before network I/O/dequeue.
+
+Descriptor local ports rotate in the explicitly native API range
+16384–32767, disjoint from synchronous exchange 32768–49151, DNS
+49152–65535 and DHCP 67/68. The allocation search skips live ports and
+has a fixed upper bound. Reuse after wrap is not packet authentication.
+One common receive seam in `poll_frame` dispatches correctly addressed,
+checksum-checked, nonfragmented datagrams by the complete IP/port tuple
+before any scratch buffer is reused. Each endpoint has a four-record FIFO
+with 1472-byte datagram storage per record. Full queues drop the newest
+datagram; a short receive buffer returns EMSGSIZE without consuming the
+head. An unavailable response returns ETIMEDOUT after the existing
+2500 ms polled deadline. Pending packets enter queues only when the NIC
+is polled (including during ARP, DHCP, DNS, ICMP and syscall 47); no
+background processing or guarantee against hardware-ring overflow.
+All mutation uses the existing single-CPU interrupt-masked kernel path.
+
+Shell examples: `udps open <host> <port>`, `udps send <fd> <text>`,
+`udps recv <fd> <max>`, `udps close <fd>`; empty send is valid and
+responses print hex. `udps check-buffer <fd>` is a diagnostic of the
+invalid user-output boundary, not a normal receive. The isolated test
+peer deliberately returns B before A; each descriptor receives its own
+bytes, even with both connected to the same IP/port. A pending reply
+survives DNS/ping and a different synchronous exchange to the identical
+peer. It also checks malformed packets, MTU-sized binary response,
+FIFO overflow, short and invalid output buffers, timeout, empty
+datagram, stale reply after close/reopen and actual process exit/
+respawn with all eight endpoint slots reclaimed. Host checks exercise
+port wrap, table ownership and queue exhaustion. All are virtual or host
+tests, not confirmation of physical hardware, Internet or desktop networking.
+
+**Deutsch:** Die Systemaufrufe 48–50 bieten verbundene UDP-Endpunkte als
+prozesseigene Deskriptoren. Pro Endpunkt gibt es vier begrenzte
+Datagramm-Puffer; bei voller Warteschlange wird das neueste Datagramm
+verworfen. Ein zu kleiner Puffer erhält EMSGSIZE und lässt das älteste
+Datagramm in der Warteschlange. Die Ports sind von synchronem Austausch,
+DNS und DHCP getrennt. Der gemeinsame Empfangspfad verteilt passende
+Pakete beim Polling, auch wenn gerade ein anderer Netzwerkaufruf läuft.
+Zwei Deskriptoren am selben Peer, umgekehrte Antwortreihenfolge,
+verzögerte Antworten während DNS/Ping und simultanem synchronem Austausch,
+Fehlerpfade und Ressourcenfreigabe beim Prozessende werden isoliert
+geprüft. Keine POSIX-Kompatibilität, kein Hintergrundempfang und kein TCP.

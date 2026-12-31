@@ -1,5 +1,14 @@
 # Development chronicle
 
+## 30 December 2026 – Native UDP application interface
+The shell and native applications can send a UDP datagram and receive
+one matching response through a new syscall. The isolated QEMU E1000
+network verified replies from zero to 1472 bytes, rejected hostile and
+stale replies, and covered short buffers, silence and DNS/ping recovery.
+[28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/18aef73b4cc02c03b9be33c33587165c1b49f368);
+[QEMU evidence](https://github.com/dennishilk/boringos/actions/runs/52685111976).
+This accepted revision is a synchronous exchange, not a general socket.
+
 ## 29 December 2026 – Native DNS end-to-end acceptance
 An isolated E1000 QEMU test with its own DHCP/DNS peer proves A and
 bounded CNAME resolution followed by ping. A previously accepted reply

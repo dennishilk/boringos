@@ -317,6 +317,30 @@ long boring_system_control(uint32_t action) {
     return result;
 }
 
+long boring_udp_connect(const char *host, size_t host_length, uint16_t port) {
+    long result;
+    __asm__ volatile("syscall" : "=a"(result)
+        : "a"((uint64_t)BORING_SYS_UDP_CONNECT), "D"(host), "S"(host_length),
+          "d"((uint64_t)port) : "rcx", "r11", "cc", "memory");
+    return result;
+}
+
+long boring_udp_send(uint32_t fd, const void *bytes, size_t length) {
+    long result;
+    __asm__ volatile("syscall" : "=a"(result)
+        : "a"((uint64_t)BORING_SYS_UDP_SEND), "D"((uint64_t)fd), "S"(bytes),
+          "d"(length) : "rcx", "r11", "cc", "memory");
+    return result;
+}
+
+long boring_udp_receive(uint32_t fd, void *bytes, size_t capacity) {
+    long result;
+    __asm__ volatile("syscall" : "=a"(result)
+        : "a"((uint64_t)BORING_SYS_UDP_RECEIVE), "D"((uint64_t)fd), "S"(bytes),
+          "d"(capacity) : "rcx", "r11", "cc", "memory");
+    return result;
+}
+
 long boring_net_udp_exchange(const char *host, size_t host_length,
                              struct boring_net_udp_exchange *request) {
     long result;

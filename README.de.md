@@ -214,6 +214,12 @@ Er sendet ein IPv4-Unicast-Datagramm und liefert eine passende Antwort oder eine
 definierten Fehler. Das ist kein persistenter Socket, Hintergrundempfang oder
 Nachweis paralleler Netzwerkkommunikation. Details: [UDP-Vertrag](docs/m69-networking.md#native-synchronous-udp-exchange).
 
+Verbundene native UDP-Endpunkte bieten zusätzlich getrennte
+`boring_udp_connect/send/receive`-Aufrufe und das vorhandene FD-Close.
+Der gemeinsame gepollte Empfang verteilt Datagramme auch während DNS/Ping
+und synchronem UDP-Austausch. Noch keine POSIX-Sockets, kein Empfang im
+Hintergrund, kein TCP. Details: [UDP-Endpunkte](docs/m69-networking.md#connected-native-udp-endpoints).
+
 ## Aktuelle Grenzen
 
 - gehaltenes Tastatur-Typematic/Key-Repeat auf der physischen USB-Tastatur ist weiterhin ungelöst und bewusst für späteres Input-Polish geparkt;

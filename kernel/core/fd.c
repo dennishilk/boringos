@@ -23,6 +23,7 @@ static void kernel_fd_slot_clear(struct kernel_fd_slot *slot) {
     slot->pty.slot = 0U;
     slot->pty.endpoint = 0U;
     slot->pty.generation = 0U;
+    slot->udp = (struct udp_handle){0};
     slot->kind = KERNEL_FD_UNUSED;
     slot->access = 0U;
     slot->used = false;
@@ -78,6 +79,8 @@ bool kernel_fd_table_destroy(struct kernel_fd_table *table) {
             if (pty_close(slot->pty) != PTY_RESULT_OK) {
                 return false;
             }
+        } else if (slot->kind == KERNEL_FD_UDP) {
+            if (!udp_endpoint_close(slot->udp)) { return false; }
         } else if (((index == (size_t)KERNEL_FD_STDIN) &&
                     (slot->kind == KERNEL_FD_CONSOLE_INPUT)) ||
                    (((index == (size_t)KERNEL_FD_STDOUT) ||
@@ -413,6 +416,34 @@ enum vfs_result kernel_fd_get_offset(const struct kernel_fd_table *table,
     return vfs_handle_get_offset(&slot->handle, offset_out);
 }
 
+enum vfs_result kernel_fd_install_udp(struct kernel_fd_table *table,
+                                      struct udp_handle handle, uint32_t *fd_out) {
+    uint32_t fd;
+    struct udp_tuple tuple;
+    enum vfs_result result;
+    if (fd_out == NULL || !udp_endpoint_tuple(handle, &tuple)) {
+        return VFS_RESULT_INVALID_ARGUMENT;
+    }
+    result = kernel_fd_free_slot(table, KERNEL_FD_FIRST_REGULAR, &fd);
+    if (result != VFS_RESULT_OK) { return result; }
+    table->slots[fd].udp = handle;
+    table->slots[fd].kind = KERNEL_FD_UDP;
+    table->slots[fd].access = VFS_ACCESS_READ | VFS_ACCESS_WRITE;
+    table->slots[fd].used = true;
+    *fd_out = fd;
+    return VFS_RESULT_OK;
+}
+
+bool kernel_fd_get_udp(const struct kernel_fd_table *table, uint32_t fd,
+                       struct udp_handle *out) {
+    if (table == NULL || !table->initialized || fd >= KERNEL_FD_MAX ||
+        out == NULL || !table->slots[fd].used || table->slots[fd].kind != KERNEL_FD_UDP) {
+        return false;
+    }
+    *out = table->slots[fd].udp;
+    return true;
+}
+
 enum vfs_result kernel_fd_close(struct kernel_fd_table *table, uint32_t fd) {
     struct kernel_fd_slot *slot;
     enum vfs_result result;
@@ -436,6 +467,8 @@ enum vfs_result kernel_fd_close(struct kernel_fd_table *table, uint32_t fd) {
         if (pty_close(slot->pty) != PTY_RESULT_OK) {
             return VFS_RESULT_INVALID_ARGUMENT;
         }
+    } else if (slot->kind == KERNEL_FD_UDP) {
+        if (!udp_endpoint_close(slot->udp)) { return VFS_RESULT_INVALID_ARGUMENT; }
     } else {
         return VFS_RESULT_ACCESS_DENIED;
     }

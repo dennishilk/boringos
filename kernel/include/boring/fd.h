@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <boring/pty.h>
+#include <boring/udp_endpoint.h>
 #include <boring/vfs.h>
 
 #define KERNEL_FD_MAX 16U
@@ -19,12 +20,14 @@ enum kernel_fd_kind {
     KERNEL_FD_CONSOLE_INPUT = 1,
     KERNEL_FD_CONSOLE_OUTPUT = 2,
     KERNEL_FD_REGULAR = 3,
-    KERNEL_FD_PTY = 4
+    KERNEL_FD_PTY = 4,
+    KERNEL_FD_UDP = 5
 };
 
 struct kernel_fd_slot {
     struct vfs_handle handle;
     struct pty_handle pty;
+    struct udp_handle udp;
     enum kernel_fd_kind kind;
     uint32_t access;
     bool used;
@@ -84,6 +87,10 @@ enum pty_result kernel_fd_arm_pty_waiter(const struct kernel_fd_table *table,
                                          uint32_t fd, uint64_t pid);
 void kernel_fd_cancel_pty_waiter(const struct kernel_fd_table *table,
                                  uint32_t fd, uint64_t pid);
+enum vfs_result kernel_fd_install_udp(struct kernel_fd_table *table,
+                                      struct udp_handle handle, uint32_t *fd_out);
+bool kernel_fd_get_udp(const struct kernel_fd_table *table, uint32_t fd,
+                       struct udp_handle *out);
 enum vfs_result kernel_fd_close(struct kernel_fd_table *table, uint32_t fd);
 
 #endif

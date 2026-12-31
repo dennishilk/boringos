@@ -23,10 +23,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential binutils curl xorriso qemu-system-x86
       - name: Hostile packet parser regressions
-        run: make net-host-test shell-host-test
+        run: make net-host-test shell-host-test fd-host-test
       - name: E1000 DHCP ARP IPv4 ICMP acceptance
         run: sh ./tests/m69-network-qemu.sh
-      - name: Offline E1000 DNS, ICMP and native UDP exchange
+      - name: Offline E1000 DNS, ICMP and native UDP descriptors
         run: python3 tests/m69-dns-qemu.py
       - name: Upload M69 DNS and UDP packet-peer and serial evidence
         if: always()

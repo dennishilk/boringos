@@ -449,6 +449,9 @@ static void process_arp(const uint8_t *frame, size_t length) {
     }
 }
 
+static bool parse_udp(const uint8_t *frame, size_t frame_length,
+                      struct net_udp_view *view);
+
 static bool poll_frame(size_t *length) {
     size_t spins;
 
@@ -465,6 +468,17 @@ static bool poll_frame(size_t *length) {
             if ((received >= NET_ETH_HEADER) &&
                 (read_be16(&frame_buffer[12]) == NET_ETHERTYPE_ARP)) {
                 process_arp(frame_buffer, received);
+            } else if (received >= NET_ETH_HEADER && config.configured &&
+                       bytes_equal(frame_buffer, nic_info.mac, 6U)) {
+                struct net_udp_view udp;
+                if (parse_udp(frame_buffer, received, &udp) &&
+                    udp.destination_ip == config.address &&
+                    udp_endpoint_dispatch(&(struct udp_tuple){
+                        udp.destination_ip, udp.source_ip,
+                        udp.destination_port, udp.source_port},
+                        udp.payload, udp.payload_length)) {
+                    *length = 0U; /* queued or intentionally dropped, not a waiter frame */
+                }
             }
             return true;
         }
@@ -1384,6 +1398,33 @@ enum net_result net_ping_host(const char *host, size_t host_length,
     return NET_RESULT_OK;
 }
 
+static enum net_result prepare_udp_peer(const char *host, size_t host_length, uint32_t *peer) {
+    uint32_t address;
+    enum net_result init_result = initialize_network();
+    if (init_result != NET_RESULT_OK) {
+        return init_result;
+    }
+    if (!configure_dhcp()) {
+        return NET_RESULT_DHCP_FAILED;
+    }
+    if (!net_parse_ipv4_literal(host, host_length, &address) &&
+        !resolve_dns(host, host_length, &address)) {
+        return NET_RESULT_DNS_FAILED;
+    }
+    /* No multicast, broadcasts, loopback, this host or class-E destinations.
+     * Reject directed broadcast/network on the directly connected subnet. */
+    if (((address >> 24U) == 0U) || ((address >> 24U) == 127U) ||
+        ((address >> 28U) >= 14U) || (address == config.address) ||
+        (((address & config.subnet_mask) == (config.address & config.subnet_mask)) &&
+         ((~config.subnet_mask > 1U) &&
+          (((address & ~config.subnet_mask) == 0U) ||
+           ((address & ~config.subnet_mask) == ~config.subnet_mask))))) {
+        return NET_RESULT_INVALID_HOST;
+    }
+    *peer = address;
+    return NET_RESULT_OK;
+}
+
 /* Single synchronous exchange, not a socket. The existing network syscalls
  * run on the trusted syscall stack with interrupts masked; no other caller
  * can concurrently own the single polled NIC receive ring. */
@@ -1405,27 +1446,8 @@ enum net_result net_udp_exchange(const char *host, size_t host_length,
         return NET_RESULT_INVALID_HOST;
     }
     *received = 0U;
-    init_result = initialize_network();
-    if (init_result != NET_RESULT_OK) {
-        return init_result;
-    }
-    if (!configure_dhcp()) {
-        return NET_RESULT_DHCP_FAILED;
-    }
-    if (!net_parse_ipv4_literal(host, host_length, &address) &&
-        !resolve_dns(host, host_length, &address)) {
-        return NET_RESULT_DNS_FAILED;
-    }
-    /* No multicast, broadcasts, loopback, this host or class-E destinations.
-     * Reject directed broadcast/network on the directly connected subnet. */
-    if (((address >> 24U) == 0U) || ((address >> 24U) == 127U) ||
-        ((address >> 28U) >= 14U) || (address == config.address) ||
-        (((address & config.subnet_mask) == (config.address & config.subnet_mask)) &&
-         ((~config.subnet_mask > 1U) &&
-          (((address & ~config.subnet_mask) == 0U) ||
-           ((address & ~config.subnet_mask) == ~config.subnet_mask))))) {
-        return NET_RESULT_INVALID_HOST;
-    }
+    init_result = prepare_udp_peer(host, host_length, &address);
+    if (init_result != NET_RESULT_OK) { return init_result; }
     if (!resolve_mac(address, mac)) {
         return NET_RESULT_NO_ROUTE;
     }
@@ -1459,4 +1481,46 @@ enum net_result net_udp_exchange(const char *host, size_t host_length,
         return NET_RESULT_OK;
     }
     return clock.valid ? NET_RESULT_TIMEOUT : NET_RESULT_DRIVER_ERROR;
+}
+
+enum net_result net_udp_connect(const char *host, size_t host_length, uint16_t port,
+                                struct udp_handle *out) {
+    uint32_t address;
+    enum net_result status;
+    if (host == NULL || host_length == 0U || host_length > BORING_NET_HOST_MAX ||
+        port == 0U || out == NULL) { return NET_RESULT_INVALID_HOST; }
+    status = prepare_udp_peer(host, host_length, &address);
+    if (status != NET_RESULT_OK) { return status; }
+    return udp_endpoint_open(config.address, address, port, out) ?
+        NET_RESULT_OK : NET_RESULT_NO_SPACE;
+}
+
+enum net_result net_udp_send(struct udp_handle handle, const uint8_t *bytes, size_t length) {
+    struct udp_tuple tuple;
+    uint8_t mac[6];
+    if (!udp_endpoint_tuple(handle, &tuple) || length > BORING_NET_UDP_MAX ||
+        (bytes == NULL && length != 0U)) { return NET_RESULT_INVALID_HOST; }
+    if (!resolve_mac(tuple.remote_ip, mac)) { return NET_RESULT_NO_ROUTE; }
+    return send_udp(mac, tuple.local_ip, tuple.remote_ip, tuple.local_port,
+                    tuple.remote_port, bytes, length) ? NET_RESULT_OK : NET_RESULT_DRIVER_ERROR;
+}
+
+enum net_result net_udp_receive(struct udp_handle handle, uint8_t *bytes, size_t capacity,
+                                size_t *received) {
+    struct timer_poll_clock clock;
+    enum udp_queue_result status = udp_endpoint_receive(handle, bytes, capacity, received);
+    if (status == UDP_QUEUE_EMPTY) {
+        if (!timer_poll_start(&clock)) { return NET_RESULT_DRIVER_ERROR; }
+        while (!timer_poll_expired(&clock, NET_APP_UDP_TIMEOUT_MS)) {
+            size_t length = 0U;
+            if (!poll_frame(&length)) { return NET_RESULT_DRIVER_ERROR; }
+            status = udp_endpoint_receive(handle, bytes, capacity, received);
+            if (status != UDP_QUEUE_EMPTY) { break; }
+        }
+        if (status == UDP_QUEUE_EMPTY) {
+            return clock.valid ? NET_RESULT_TIMEOUT : NET_RESULT_DRIVER_ERROR;
+        }
+    }
+    return status == UDP_QUEUE_OK ? NET_RESULT_OK :
+        status == UDP_QUEUE_SMALL ? NET_RESULT_MESSAGE_SIZE : NET_RESULT_INVALID_HOST;
 }

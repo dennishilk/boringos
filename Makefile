@@ -348,6 +348,7 @@ KERNEL_C_SOURCES := \
 	kernel/core/pci_inventory.c \
 	kernel/core/pci_inventory_x86.c \
 	kernel/core/net.c \
+	kernel/core/udp_endpoint.c \
 	kernel/core/timer_poll.c \
 	kernel/core/xhci.c \
 	kernel/core/usb_topology.c \
@@ -612,13 +613,13 @@ $(BORINGFS_FIXTURE): tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALID
 	$(HOST_CC) $(HOST_CPPFLAGS) $(HOST_CFLAGS) \
 		tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALIDATE) -o $@
 
-$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c \
-		kernel/include/boring/net.h kernel/include/boring/e1000.h \
+$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c \
+		kernel/include/boring/net.h kernel/include/boring/udp_endpoint.h kernel/include/boring/e1000.h \
 		kernel/include/boring/syscall_abi.h kernel/include/boring/cpu.h \
 		kernel/include/boring/io.h kernel/include/boring/timer.h
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) \
-		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c -o $@
+		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c -o $@
 
 $(BORINGFS_VFS_HOST_TEST): tests/boringfs-vfs-host-test.c \
 		kernel/fs/boringfs_vfs.c kernel/core/block_device.c kernel/core/ram_block.c kernel/core/live_root.c \
@@ -648,12 +649,12 @@ $(BORINGFETCH_HOST_TEST): tests/boringfetch-host-test.c \
 		tests/boringfetch-host-test.c user/boringfetch/main.c \
 		user/runtime/string.c -o $@
 
-$(FD_HOST_TEST): tests/fd-host-test.c kernel/core/fd.c kernel/core/pty.c \
-		kernel/include/boring/fd.h kernel/include/boring/vfs.h \
+$(FD_HOST_TEST): tests/fd-host-test.c kernel/core/fd.c kernel/core/pty.c kernel/core/udp_endpoint.c \
+		kernel/include/boring/fd.h kernel/include/boring/udp_endpoint.h kernel/include/boring/vfs.h \
 		kernel/include/boring/pty.h
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) \
-		tests/fd-host-test.c kernel/core/fd.c kernel/core/pty.c -o $@
+		tests/fd-host-test.c kernel/core/fd.c kernel/core/pty.c kernel/core/udp_endpoint.c -o $@
 
 $(PTY_HOST_TEST): tests/pty-host-test.c kernel/core/pty.c \
 		kernel/include/boring/pty.h

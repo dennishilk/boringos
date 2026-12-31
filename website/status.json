@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "dennishilk/boringos",
-  "reviewed_at": "2026-12-30",
-  "reviewed_source_commit": "feaf93d493ea1315901262d18437d9afeb2af423",
+  "reviewed_at": "2026-12-31",
+  "reviewed_source_commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
   "versions": {
     "boringos": null,
     "boringkernel": "0.0.62-dev"
@@ -10,8 +10,8 @@
   "milestone": {
     "id": "M69+live",
     "title": {
-      "de": "M69-Netzwerkgrundlage mit DNS und eigenständiger Live-ISO",
-      "en": "M69 networking foundation with DNS and self-contained Live ISO"
+      "de": "M69-Netzwerkgrundlage mit synchronem UDP und eigenständiger Live-ISO",
+      "en": "M69 networking foundation with synchronous UDP and self-contained Live ISO"
     }
   },
   "physical_reference": {
@@ -63,8 +63,8 @@
       "id": "network",
       "state": "qemu-tested",
       "description": {
-        "de": "E1000, DHCP, ARP, IPv4, ICMP-Ping und DNS-A/CNAME in isolierten QEMU-Tests; falsche Antworten und Timeouts geprüft.",
-        "en": "E1000, DHCP, ARP, IPv4, ICMP ping and DNS A/CNAME in isolated QEMU tests; invalid responses and timeouts covered."
+        "de": "E1000, DHCP, ARP, IPv4, ICMP, DNS-A/CNAME und synchroner UDP-Datagrammaustausch bis 1472 Bytes in isolierten QEMU-Tests.",
+        "en": "E1000, DHCP, ARP, IPv4, ICMP, DNS A/CNAME and synchronous UDP exchange up to 1472 bytes in isolated QEMU tests."
       }
     }
   ],
@@ -87,12 +87,12 @@
     }
   ],
   "evidence": {
-    "commit": "feaf93d493ea1315901262d18437d9afeb2af423",
+    "commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
     "automated": {
       "github_push_workflows": {
         "success": 28,
         "total": 28,
-        "verified_on": "2026-12-29"
+        "verified_on": "2026-12-30"
       },
       "host_checks": {
         "name": "boringfs-vfs-host-test",
@@ -105,7 +105,7 @@
         "rejection_boots": 4,
         "attached_storage_unchanged": true
       },
-      "m69": "DHCP/ARP/IPv4/ICMP and offline DNS A/CNAME, foreign-answer rejection, silence and recovery"
+      "m69": "DHCP/ARP/IPv4/ICMP, DNS A/CNAME, native synchronous UDP through 1472 bytes, hostile reply rejection, silence and recovery"
     },
     "physical": "not-tested-at-this-commit"
   },

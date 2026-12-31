@@ -794,6 +794,76 @@ static uint64_t syscall_net_udp_exchange(uint64_t user_host,
     }
 }
 
+static uint64_t syscall_udp_error(enum net_result result) {
+    switch (result) {
+        case NET_RESULT_OK: return 0ULL;
+        case NET_RESULT_NO_DEVICE:
+        case NET_RESULT_UNSUPPORTED_DEVICE: return syscall_error(BORING_SYSCALL_ENOTSUP);
+        case NET_RESULT_LINK_DOWN:
+        case NET_RESULT_DHCP_FAILED:
+        case NET_RESULT_NO_ROUTE: return syscall_error(BORING_SYSCALL_ENETUNREACH);
+        case NET_RESULT_DNS_FAILED: return syscall_error(BORING_SYSCALL_ENOENT);
+        case NET_RESULT_INVALID_HOST: return syscall_error(BORING_SYSCALL_EINVAL);
+        case NET_RESULT_NO_SPACE: return syscall_error(BORING_SYSCALL_ENOSPC);
+        case NET_RESULT_TIMEOUT: return syscall_error(BORING_SYSCALL_ETIMEDOUT);
+        case NET_RESULT_MESSAGE_SIZE: return syscall_error(BORING_SYSCALL_EMSGSIZE);
+        default: return syscall_error(BORING_SYSCALL_EIO);
+    }
+}
+
+static uint64_t syscall_udp_connect(uint64_t user_host, uint64_t host_length, uint64_t port) {
+    char host[BORING_NET_HOST_MAX + 1U];
+    struct process *const process = process_current();
+    struct udp_handle handle;
+    uint32_t fd;
+    enum net_result status;
+    int copy_error;
+    if (process == NULL || !process_is_alive(process) || port == 0U || port > UINT16_MAX) {
+        return syscall_error(BORING_SYSCALL_EINVAL);
+    }
+    copy_error = syscall_copy_explicit_string(user_host, host_length, BORING_NET_HOST_MAX, host);
+    if (copy_error != 0) { return syscall_error(copy_error); }
+    status = net_udp_connect(host, (size_t)host_length, (uint16_t)port, &handle);
+    if (status != NET_RESULT_OK) { return syscall_udp_error(status); }
+    if (kernel_fd_install_udp(&process->fd_table, handle, &fd) != VFS_RESULT_OK) {
+        (void)udp_endpoint_close(handle);
+        return syscall_error(BORING_SYSCALL_ENOSPC);
+    }
+    return fd;
+}
+
+static uint64_t syscall_udp_io(uint64_t raw_fd, uint64_t user_buffer, uint64_t length,
+                               bool receive) {
+    uint8_t bytes[BORING_NET_UDP_MAX];
+    struct process *const process = process_current();
+    struct udp_handle handle;
+    enum net_result status;
+    size_t transferred = 0U;
+    if (process == NULL || !process_is_alive(process) || raw_fd > UINT32_MAX ||
+        !kernel_fd_get_udp(&process->fd_table, (uint32_t)raw_fd, &handle)) {
+        return syscall_error(BORING_SYSCALL_EINVAL);
+    }
+    if (length > BORING_NET_UDP_MAX) { return syscall_error(BORING_SYSCALL_EMSGSIZE); }
+    if (receive) {
+        /* No dequeue or network poll before checking writable output. */
+        if (length != 0U && !syscall_user_range_accessible((uintptr_t)user_buffer,
+                                                           (size_t)length, true)) {
+            return syscall_error(BORING_SYSCALL_EFAULT);
+        }
+        status = net_udp_receive(handle, bytes, (size_t)length, &transferred);
+        if (status != NET_RESULT_OK) { return syscall_udp_error(status); }
+        if (transferred != 0U && !syscall_copy_to_user((uintptr_t)user_buffer, bytes, transferred)) {
+            return syscall_error(BORING_SYSCALL_EFAULT);
+        }
+        return transferred;
+    }
+    if (length != 0U && !syscall_copy_from_user(bytes, (uintptr_t)user_buffer, (size_t)length)) {
+        return syscall_error(BORING_SYSCALL_EFAULT);
+    }
+    status = net_udp_send(handle, bytes, (size_t)length);
+    return status == NET_RESULT_OK ? length : syscall_udp_error(status);
+}
+
 static int syscall_copy_launch_arguments(
     uint64_t user_argv,
     uint64_t raw_argc,
@@ -2709,6 +2779,15 @@ void x86_64_syscall_dispatch(struct x86_64_syscall_frame *frame) {
             break;
         case BORING_SYS_NET_UDP_EXCHANGE:
             result = syscall_net_udp_exchange(frame->rdi, frame->rsi, frame->rdx);
+            break;
+        case BORING_SYS_UDP_CONNECT:
+            result = syscall_udp_connect(frame->rdi, frame->rsi, frame->rdx);
+            break;
+        case BORING_SYS_UDP_SEND:
+            result = syscall_udp_io(frame->rdi, frame->rsi, frame->rdx, false);
+            break;
+        case BORING_SYS_UDP_RECEIVE:
+            result = syscall_udp_io(frame->rdi, frame->rsi, frame->rdx, true);
             break;
         default:
             result = syscall_error(BORING_SYSCALL_ENOSYS);

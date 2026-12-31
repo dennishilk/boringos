@@ -1,5 +1,15 @@
 # Entwicklungschronik
 
+## 30. Dezember 2026 – Native UDP-Anwendungsschnittstelle
+Die Shell und native Anwendungen können über einen neuen Systemaufruf
+je ein UDP-Datagramm senden und eine passende Antwort empfangen.
+Im isolierten QEMU-E1000-Netz wurden 0 bis 1472 Bytes überprüft,
+einschließlich falscher Antwortpakete, abgelaufener Ports, zu kleiner
+Puffer und ausbleibender Antworten. Der anschließende DNS/Ping funktioniert.
+[28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/18aef73b4cc02c03b9be33c33587165c1b49f368);
+[QEMU-Nachweis](https://github.com/dennishilk/boringos/actions/runs/52685111976).
+Dieser geprüfte Stand ist ein synchroner Austausch, kein allgemeiner Socket.
+
 ## 29. Dezember 2026 – Native DNS-End-to-End-Abnahme
 Ein isolierter QEMU-E1000-Test mit eigenem DHCP/DNS-Peer belegt DNS-A
 und begrenzte CNAME-Auflösung mit anschließendem Ping. Eine zuvor

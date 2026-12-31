@@ -102,6 +102,9 @@ class Peer:
         self.mac = None
         self.xid = None
         self.app_ports = []
+        self.desc_ports = {}
+        self.pending_ping = None
+        self.pending_sync = None
 
     def record(self, kind, **fields):
         self.events.append(dict(kind=kind, **fields))
@@ -154,6 +157,9 @@ class Peer:
     def dns(self, src, dst, sport, data):
         require(src == LEASE and dst == DNS and sport >= 49152, "DNS request not using DHCP resolver")
         ident, name, question = dns_question(data)
+        if self.pending_ping is not None:
+            self.descriptor_reply("during-dns", self.pending_ping, b"PING")
+            self.pending_ping = None
         self.record("dns-query", name=name, destination=ipstr(dst), port=53, id=ident)
         if name == "silent.boring.test":
             return
@@ -181,7 +187,62 @@ class Peer:
                     matching_owner=name != "badowner.boring.test",
                     cname=name == "alias.boring.test")
 
+    def descriptor_reply(self, label, dest_port, data):
+        self.send_ip(ECHO, LEASE, 17, udp(ECHO, LEASE, 9000, dest_port, data))
+        self.record("descriptor-reply", label=label, destination_port=dest_port,
+                    source_port=9000, payload=data.hex())
+
+    def descriptor_udp(self, src, dst, sport, dport, data, dstmac):
+        require(src == LEASE and dst == ECHO and dstmac == MACS[ECHO] and
+                16384 <= sport < 32768 and dport == 9000, "descriptor tuple mismatch")
+        self.record("descriptor-request", source_port=sport, port=dport, payload=data.hex())
+        if data == b"pair-a":
+            self.desc_ports["a"] = sport
+        elif data == b"pair-b":
+            require(sport != self.desc_ports["a"], "descriptor local port collision")
+            self.desc_ports["b"] = sport
+            self.descriptor_reply("B-first", sport, b"B")
+            self.descriptor_reply("A-second", self.desc_ports["a"], b"A")
+        elif data == b"ping-hold":
+            require(sport == self.desc_ports["a"], "A port changed")
+            self.pending_ping = sport
+        elif data == b"sync-hold":
+            require(sport == self.desc_ports["b"], "B port changed")
+            self.pending_sync = sport
+        elif data == b"hostile":
+            # Inject wrong tuple, checksum and fragmented packets before valid data.
+            for label, srcip, source, dest, damage, frag in [
+                ("wrong-ip", SILENT, 9000, sport, False, False),
+                ("wrong-port", ECHO, 9001, sport, False, False),
+                ("wrong-dest", ECHO, 9000, 32767, False, False),
+                ("bad-checksum", ECHO, 9000, sport, True, False),
+                ("fragment", ECHO, 9000, sport, False, True)]:
+                datagram = udp(srcip, LEASE, source, dest, b"BAD")
+                if damage:
+                    check = struct.unpack_from("!H", datagram, 6)[0] ^ 0x8000 or 1
+                    datagram = datagram[:6] + struct.pack("!H", check) + datagram[8:]
+                packet = ipv4(srcip, LEASE, 17, datagram)
+                if frag:
+                    h = packet[:6] + b"\x20\x00" + packet[8:10] + b"\0\0" + packet[12:20]
+                    packet = h[:10] + struct.pack("!H", checksum(h)) + h[12:] + datagram
+                self.send(self.mac, MACS[srcip], 0x0800, packet)
+                self.record("descriptor-hostile", label=label, destination_port=dest)
+            self.descriptor_reply("max", sport, bytes(i % 256 for i in range(1472)))
+        elif data == b"burst":
+            for i in range(5):
+                self.descriptor_reply("burst-" + str(i), sport, bytes([i]))
+        elif data == b"":
+            self.descriptor_reply("zero", sport, b"")
+        elif data == b"reopen":
+            require(sport not in self.desc_ports.values(), "reopened port reused")
+            self.descriptor_reply("closed-old", self.desc_ports["a"], b"BAD")
+            self.descriptor_reply("new", sport, b"NEW")
+        else:
+            raise RuntimeError("unexpected descriptor payload")
+
     def application_udp(self, src, dst, sport, dport, data, dstmac):
+        if 16384 <= sport < 32768:
+            return self.descriptor_udp(src, dst, sport, dport, data, dstmac)
         require(src == LEASE and dst == ECHO and dstmac == MACS[ECHO] and
                 32768 <= sport < 49152 and dport == 9000,
                 "unexpected application UDP tuple")
@@ -218,6 +279,12 @@ class Peer:
             reply("max", bytes(i % 256 for i in range(1472)))
         elif data == b"short":
             reply("oversize", b"12345")
+        elif data == b"sync-probe":
+            require(self.pending_sync is not None and sport != self.pending_sync,
+                    "sync/descriptor port collision")
+            self.descriptor_reply("during-sync", self.pending_sync, b"SOCKET")
+            self.pending_sync = None
+            reply("sync-valid", b"SYNC")
         elif data == b"recovered":
             require(len(self.app_ports) >= 2, "missing previous transaction")
             reply("stale", b"BAD", dest_port=self.app_ports[-2])
@@ -311,10 +378,12 @@ def main():
                                   stderr=error, bufsize=0, pass_fds=(right.fileno(),))
             right.close()
 
-            def pump_until(count, timeout):
+            def pump_until(count, timeout, descriptor_after=None):
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
-                    if len(list(PROMPT.finditer(serial))) >= count:
+                    if (len(list(PROMPT.finditer(serial))) >= count and
+                        (descriptor_after is None or any(e["kind"] == "descriptor-request"
+                          for e in peer.events[descriptor_after:]))):
                         return
                     require(vm.poll() is None, "QEMU exited while waiting for shell")
                     for fd in select.select([vm.stdout, left], [], [], 0.05)[0]:
@@ -335,7 +404,7 @@ def main():
                 start = time.monotonic()
                 vm.stdin.write(text.encode("ascii") + b"\n")
                 vm.stdin.flush()
-                pump_until(len(existing) + 1, timeout)
+                pump_until(len(existing) + 1, timeout, before if text.startswith("udps send ") else None)
                 elapsed = round((time.monotonic() - start) * 1000)
                 end = list(PROMPT.finditer(serial))[-1].start()
                 result = serial[begin:end].decode(errors="replace")
@@ -436,6 +505,69 @@ def main():
                         "directed broadcast was not rejected")
                 positive("echo.boring.test")
                 print("UDP recovery, stale-port isolation and DNS/ICMP regression: PASS", flush=True)
+
+                def expect(text, expected, timeout=20):
+                    result, events, elapsed = command(text, timeout)
+                    require(expected in result, f"descriptor output mismatch for {text}: {result}")
+                    return events, elapsed
+
+                expect("udps open echo.boring.test 9000", "UDP descriptor 3")
+                expect("udps open 192.0.2.80 9000", "UDP descriptor 4")
+                expect("udps send 3 pair-a", "UDP sent 6 bytes")
+                events, _ = expect("udps send 4 pair-b", "UDP sent 6 bytes")
+                require([e["label"] for e in events_of(events, "descriptor-reply")] ==
+                        ["B-first", "A-second"], "B-before-A fixture not exercised")
+                expect("udps recv 3 1", "UDP received 1 bytes (hex): 41")
+                expect("udps recv 4 1", "UDP received 1 bytes (hex): 42")
+                expect("udps send 3 ping-hold", "UDP sent 9 bytes")
+                events, _ = positive("echo.boring.test")
+                require([e["label"] for e in events_of(events, "descriptor-reply")] == ["during-dns"],
+                        "missing pending descriptor reply during DNS")
+                expect("udps check-buffer 3", "UDP invalid output rejected")
+                expect("udps recv 3 2", "udps: message too large")
+                expect("udps recv 3 4", "UDP received 4 bytes (hex): 50 49 4E 47")
+                expect("udps send 4 sync-hold", "UDP sent 9 bytes")
+                events, _ = exchange("udp 192.0.2.80 9000 4 sync-probe",
+                                     "UDP reply 4 bytes (hex): 53 59 4E 43", ["sync-valid"])
+                require([e["label"] for e in events_of(events, "descriptor-reply")] ==
+                        ["during-sync"], "missing pending descriptor during sync")
+                expect("udps recv 4 6", "UDP received 6 bytes (hex): 53 4F 43 4B 45 54")
+                events, _ = expect("udps send 3 hostile", "UDP sent 7 bytes")
+                require([e["label"] for e in events_of(events, "descriptor-hostile")] ==
+                        ["wrong-ip", "wrong-port", "wrong-dest", "bad-checksum", "fragment"],
+                        "missing hostile descriptor fixtures")
+                expect("udps recv 3 1472", "UDP received 1472 bytes (hex):" +
+                       "".join(f" {i % 256:02X}" for i in range(1472)))
+                expect("udps send 3 burst", "UDP sent 5 bytes")
+                positive("echo.boring.test")  # drains five frames into a four-record queue
+                for i in range(4):
+                    expect("udps recv 3 1", f"UDP received 1 bytes (hex): {i:02X}")
+                _, elapsed = expect("udps recv 3 1", "udps: response timeout")
+                require(2100 <= elapsed < 15000, "drop-newest or timeout failed")
+                expect("udps send 4", "UDP sent 0 bytes")
+                expect("udps recv 4 0", "UDP received 0 bytes (hex):")
+                expect("udps close 3", "UDP descriptor closed")
+                expect("udps recv 3 3", "udps: operation failed")
+                expect("udps open 192.0.2.80 9000", "UDP descriptor 3")
+                expect("udps send 3 reopen", "UDP sent 6 bytes")
+                expect("udps recv 3 3", "UDP received 3 bytes (hex): 4E 45 57")
+                expect("udps close 3", "UDP descriptor closed")
+                expect("udps close 4", "UDP descriptor closed")
+                positive("echo.boring.test")
+                print("Independent descriptors: B-before-A, DNS/sync interleaving, FIFO, overflow, close/reopen and recovery: PASS", flush=True)
+                # Prove actual process teardown, not only explicit close or a host mock.
+                for fd in range(3, 11):
+                    expect("udps open 192.0.2.80 9000", f"UDP descriptor {fd}")
+                expect("udps open 192.0.2.80 9000", "udps: operation failed")
+                expect("exit", "boring-init: shell exited with status 0; respawning")
+                expect("udps recv 3 1", "udps: operation failed")
+                for fd in range(3, 11):
+                    expect("udps open 192.0.2.80 9000", f"UDP descriptor {fd}")
+                expect("udps open 192.0.2.80 9000", "udps: operation failed")
+                for fd in range(3, 11):
+                    expect(f"udps close {fd}", "UDP descriptor closed")
+                positive("echo.boring.test")
+                print("All eight endpoints reclaimed after actual Ring-3 shell exit and respawn: PASS", flush=True)
             finally:
                 (OUT / "serial.log").write_bytes(serial)
                 (OUT / "peer-events.json").write_text(json.dumps(peer.events, indent=2) + "\n")

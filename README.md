@@ -212,6 +212,12 @@ It sends one IPv4 unicast datagram and returns one matching reply or a
 defined error. It is not a persistent socket, background receive service,
 or a claim of concurrent networking. See the [UDP contract](docs/m69-networking.md#native-synchronous-udp-exchange).
 
+Connected native UDP descriptors now additionally expose separate
+`boring_udp_connect/send/receive` calls and existing FD close. A shared
+poll-driven receive path queues datagrams per endpoint, including during
+DNS/ping and synchronous UDP exchanges. No POSIX sockets, background RX,
+or TCP yet. See [connected UDP endpoints](docs/m69-networking.md#connected-native-udp-endpoints).
+
 ## Current boundaries
 
 - held-key typematic repeat on the physical USB keyboard is still unresolved and intentionally parked for later input polish;
