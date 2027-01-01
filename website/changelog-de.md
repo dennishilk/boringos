@@ -1,5 +1,15 @@
 # Entwicklungschronik
 
+## 31. Dezember 2026 – Verbundene native UDP-Endpunkte
+Acht prozesseigene Endpunkte besitzen unabhängige begrenzte Warteschlangen.
+Die isolierte E1000-QEMU-Abnahme (83 Kommandos, 190 Paketereignisse)
+belegt umgekehrte Antwortreihenfolge, Empfang während DNS/Ping und
+synchronem UDP, fehlerhafte Pakete, zu kleine Puffer, Überlauf und
+Freigabe beim Prozessende.
+[28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b);
+[QEMU-Nachweis](https://github.com/dennishilk/boringos/actions/runs/52909216260).
+Empfang erfolgt weiterhin per Polling; TCP und physisches Netzwerk sind nicht bestätigt.
+
 ## 30. Dezember 2026 – Native UDP-Anwendungsschnittstelle
 Die Shell und native Anwendungen können über einen neuen Systemaufruf
 je ein UDP-Datagramm senden und eine passende Antwort empfangen.

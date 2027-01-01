@@ -1,5 +1,14 @@
 # Development chronicle
 
+## 31 December 2026 – Connected native UDP endpoints
+Eight process-owned endpoints now have independent bounded queues. The
+offline E1000 peer and guest evidence (83 commands, 190 events) verify
+reversed reply ordering, DNS/ping and synchronous UDP interleaving,
+hostile packets, short buffers, queue overflow and cleanup after shell exit.
+[28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b);
+[QEMU evidence](https://github.com/dennishilk/boringos/actions/runs/52909216260).
+Receiving remains poll-driven; TCP and physical networking are not confirmed.
+
 ## 30 December 2026 – Native UDP application interface
 The shell and native applications can send a UDP datagram and receive
 one matching response through a new syscall. The isolated QEMU E1000

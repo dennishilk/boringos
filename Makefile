@@ -95,6 +95,7 @@ FRAMEBUFFER_PRESENT_REGION_HOST_TEST_SANITIZED := \
 PMM_READINESS_HOST_TEST := $(BUILD_DIR)/pmm-readiness-host-test
 XHCI_HOST_TEST := $(BUILD_DIR)/xhci-host-test
 NET_HOST_TEST := $(BUILD_DIR)/net-host-test
+TCP_RX_HOST_TEST := $(BUILD_DIR)/tcp-rx-host-test
 MKBORINGFS_VERIFY := $(BUILD_DIR)/mkboringfs-test/mkboringfs-verify
 BORINGFS_HEADER := libs/boringfs/include/boring/boringfs.h
 BORINGFS_CODEC := libs/boringfs/codec.c
@@ -349,6 +350,7 @@ KERNEL_C_SOURCES := \
 	kernel/core/pci_inventory_x86.c \
 	kernel/core/net.c \
 	kernel/core/udp_endpoint.c \
+	kernel/core/tcp_rx.c \
 	kernel/core/timer_poll.c \
 	kernel/core/xhci.c \
 	kernel/core/usb_topology.c \
@@ -561,8 +563,9 @@ xhci-host-test: $(XHCI_HOST_TEST)
 	$(XHCI_HOST_TEST)
 
 .PHONY: net-host-test
-net-host-test: $(NET_HOST_TEST)
+net-host-test: $(NET_HOST_TEST) $(TCP_RX_HOST_TEST)
 	$(NET_HOST_TEST)
+	$(TCP_RX_HOST_TEST)
 
 boringfs-host-test:
 	sh ./tests/boringfs-host-test.sh
@@ -620,6 +623,10 @@ $(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) \
 		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c -o $@
+
+$(TCP_RX_HOST_TEST): tests/tcp-rx-host-test.c kernel/core/tcp_rx.c kernel/include/boring/tcp_rx.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) tests/tcp-rx-host-test.c kernel/core/tcp_rx.c -o $@
 
 $(BORINGFS_VFS_HOST_TEST): tests/boringfs-vfs-host-test.c \
 		kernel/fs/boringfs_vfs.c kernel/core/block_device.c kernel/core/ram_block.c kernel/core/live_root.c \

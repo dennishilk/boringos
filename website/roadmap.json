@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_source_commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
+  "reviewed_source_commit": "3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b",
   "items": [
     {
       "id": "live-safety",
@@ -35,11 +35,19 @@
       }
     },
     {
+      "id": "udp-descriptors",
+      "state": "completed",
+      "title": {
+        "de": "Verbundene native UDP-Endpunkte mit begrenzten Empfangsqueues und Prozessbereinigung",
+        "en": "Connected native UDP endpoints with bounded receive queues and process cleanup"
+      }
+    },
+    {
       "id": "sockets",
       "state": "next",
       "title": {
-        "de": "Native UDP/TCP-Schnittstellen und HTTP-Client",
-        "en": "Native UDP/TCP interfaces and HTTP client"
+        "de": "TCP-Transport, native Stream-Schnittstelle und HTTP-Client",
+        "en": "TCP transport, native stream interface and HTTP client"
       }
     },
     {

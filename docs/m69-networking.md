@@ -313,3 +313,53 @@ Zwei Deskriptoren am selben Peer, umgekehrte Antwortreihenfolge,
 verzögerte Antworten während DNS/Ping und simultanem synchronem Austausch,
 Fehlerpfade und Ressourcenfreigabe beim Prozessende werden isoliert
 geprüft. Keine POSIX-Kompatibilität, kein Hintergrundempfang und kein TCP.
+
+## TCP receive foundation (host-tested, not a network transport)
+
+The freestanding `tcp_rx.c` module is compiled with the kernel sources
+and tested by `make net-host-test`. It is deliberately **not connected to
+the NIC or a new syscall**. No SYN is sent on the wire and the internal
+state model does not yet constitute a TCP implementation.
+
+- An IPv4/TCP decoder checks header and total lengths, IPv4 checksum,
+  reserved/fragment bits, nonzero ports, TCP data offset, bounded option
+  framing, and the mandatory pseudo-header checksum. Only IPv4 up to
+  Ethernet MTU 1500 is accepted. MAC/routing checks belong to the future
+  dispatcher; option negotiation is not implemented.
+- The active-open receive model accepts only a matching four-tuple and
+  exact ACK of the caller-supplied SYN sequence. It models establishment,
+  in-order receive, peer FIN and reset. The caller must implement ISN
+  selection, actual transmit, timer/retries, port ownership and teardown.
+- A 2920-byte ring retains unread bytes across prefix reads. FIN consumes
+  sequence space and is exposed as EOF only after buffered bytes drain.
+  Reset, would-block and EOF are distinct. Invalid buffers do not dequeue.
+  Future, duplicate, overlapping or over-capacity segments are not
+  retained; a cumulative ACK action never advances past stored data.
+  FIN is accepted only when its sequence byte is within the available
+  window. Reading reopens local capacity; advertising it on the wire
+  remains to be implemented.
+
+Host tests parse independently checksummed packets, reject truncation,
+malformed headers/options/checksums/fragments and exercise sequence wrap,
+wrong tuple/ACK, a seven-byte binary stream in two segments (FIN on the
+last), repeated FIN, two-byte reads, EOF, reset, full buffer and reopening
+capacity. This proves the model only. The next step is a real offline
+E1000 active-open exchange, with peer-observed acknowledgments including
+data and FIN and bounded network failure/recovery. Retransmission,
+out-of-order reassembly, overlap handling, full flow/congestion control,
+local data send and close/TIME-WAIT, asynchronous receive, TCP sockets,
+HTTP, public Internet and physical networking are not established.
+
+Protocol reference: [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html)
+(sequence numbers, close semantics and window management).
+
+**Deutsch:** Ein freistehender, host-getesteter TCP-Empfangsbaustein
+prüft IPv4/TCP-Pakete und modelliert SYN-ACK, in Reihenfolge empfangene
+Bytes, FIN und Reset. Teilweises Lesen erhält ungelesene Bytes; EOF kommt
+erst nach dem letzten Byte. Ein voller Ring bestätigt keine ungespeicherten
+Daten. Die Host-Tests verwenden unabhängige Paketprüfsummen, 7 Binärbytes
+in zwei Segmenten, 2-Byte-Leseoperationen und wiederholtes FIN.
+Noch kein NIC-Anschluss, kein versendetes SYN, kein TCP-Syscall und kein
+QEMU-TCP-Verbindungsnachweis. Der nächste Schritt ist die tatsächliche
+isolierte E1000-Verbindung; vollständige Fluss-/Staukontrolle,
+Wiederholungen, Senden und Schließen bleiben offen.

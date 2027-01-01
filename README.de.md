@@ -220,6 +220,8 @@ Der gemeinsame gepollte Empfang verteilt Datagramme auch während DNS/Ping
 und synchronem UDP-Austausch. Noch keine POSIX-Sockets, kein Empfang im
 Hintergrund, kein TCP. Details: [UDP-Endpunkte](docs/m69-networking.md#connected-native-udp-endpoints).
 
+Ein [TCP-Empfangsbaustein](docs/m69-networking.md#tcp-receive-foundation-host-tested-not-a-network-transport) prüft IPv4/TCP-Pakete und modelliert begrenzte Stream-Leseoperationen/FIN im Host-Test. Noch kein NIC-Anschluss, keine TCP-Verbindung oder Webzugriff.
+
 ## Aktuelle Grenzen
 
 - gehaltenes Tastatur-Typematic/Key-Repeat auf der physischen USB-Tastatur ist weiterhin ungelöst und bewusst für späteres Input-Polish geparkt;

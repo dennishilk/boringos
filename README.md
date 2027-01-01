@@ -218,6 +218,8 @@ poll-driven receive path queues datagrams per endpoint, including during
 DNS/ping and synchronous UDP exchanges. No POSIX sockets, background RX,
 or TCP yet. See [connected UDP endpoints](docs/m69-networking.md#connected-native-udp-endpoints).
 
+A [TCP receive foundation](docs/m69-networking.md#tcp-receive-foundation-host-tested-not-a-network-transport) now validates IPv4/TCP packets and models bounded stream reads/FIN on the host. It is not connected to the NIC yet; no TCP connection or web access is claimed.
+
 ## Current boundaries
 
 - held-key typematic repeat on the physical USB keyboard is still unresolved and intentionally parked for later input polish;

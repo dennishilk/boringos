@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "dennishilk/boringos",
-  "reviewed_at": "2026-12-31",
-  "reviewed_source_commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
+  "reviewed_at": "2027-01-01",
+  "reviewed_source_commit": "3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b",
   "versions": {
     "boringos": null,
     "boringkernel": "0.0.62-dev"
@@ -10,8 +10,8 @@
   "milestone": {
     "id": "M69+live",
     "title": {
-      "de": "M69-Netzwerkgrundlage mit synchronem UDP und eigenständiger Live-ISO",
-      "en": "M69 networking foundation with synchronous UDP and self-contained Live ISO"
+      "de": "M69-Netzwerkgrundlage mit verbundenen UDP-Endpunkten und eigenständiger Live-ISO",
+      "en": "M69 networking foundation with connected UDP endpoints and self-contained Live ISO"
     }
   },
   "physical_reference": {
@@ -63,8 +63,8 @@
       "id": "network",
       "state": "qemu-tested",
       "description": {
-        "de": "E1000, DHCP, ARP, IPv4, ICMP, DNS-A/CNAME und synchroner UDP-Datagrammaustausch bis 1472 Bytes in isolierten QEMU-Tests.",
-        "en": "E1000, DHCP, ARP, IPv4, ICMP, DNS A/CNAME and synchronous UDP exchange up to 1472 bytes in isolated QEMU tests."
+        "de": "E1000, DHCP, ARP, IPv4, ICMP, DNS-A/CNAME, synchroner UDP-Austausch und acht verbundene UDP-Endpunkte mit getrennten Warteschlangen in isolierten QEMU-Tests.",
+        "en": "E1000, DHCP, ARP, IPv4, ICMP, DNS A/CNAME, synchronous UDP and eight connected UDP endpoints with separate queues in isolated QEMU tests."
       }
     }
   ],
@@ -87,12 +87,12 @@
     }
   ],
   "evidence": {
-    "commit": "18aef73b4cc02c03b9be33c33587165c1b49f368",
+    "commit": "3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b",
     "automated": {
       "github_push_workflows": {
         "success": 28,
         "total": 28,
-        "verified_on": "2026-12-30"
+        "verified_on": "2026-12-31"
       },
       "host_checks": {
         "name": "boringfs-vfs-host-test",
@@ -105,7 +105,7 @@
         "rejection_boots": 4,
         "attached_storage_unchanged": true
       },
-      "m69": "DHCP/ARP/IPv4/ICMP, DNS A/CNAME, native synchronous UDP through 1472 bytes, hostile reply rejection, silence and recovery"
+      "m69": "83 commands, 190 peer events: DHCP/ARP/IPv4/ICMP, DNS A/CNAME, synchronous UDP, connected UDP routing, buffer bounds, overflow, process-exit cleanup and recovery"
     },
     "physical": "not-tested-at-this-commit"
   },
