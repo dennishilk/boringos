@@ -7,6 +7,7 @@
 #include <boring/io.h>
 #include <boring/net.h>
 #include <boring/timer.h>
+#include <boring/tcp_rx.h>
 
 #define NET_ETH_HEADER 14U
 #define NET_IPV4_HEADER 20U
@@ -100,6 +101,10 @@ static uint16_t dns_sequence;
 static uint16_t app_udp_sequence;
 static uint32_t dhcp_sequence;
 static bool network_initialized;
+/* One interrupt-masked synchronous diagnostic, no descriptor lifetime.
+ * Refuse port exhaustion rather than reusing a TCP tuple during this boot. */
+static struct tcp_rx probe_rx;
+static uint32_t probe_sequence;
 
 static uint16_t read_be16(const uint8_t *bytes) {
     return (uint16_t)(((uint16_t)bytes[0] << 8U) | (uint16_t)bytes[1]);
@@ -1523,4 +1528,125 @@ enum net_result net_udp_receive(struct udp_handle handle, uint8_t *bytes, size_t
     }
     return status == UDP_QUEUE_OK ? NET_RESULT_OK :
         status == UDP_QUEUE_SMALL ? NET_RESULT_MESSAGE_SIZE : NET_RESULT_INVALID_HOST;
+}
+
+/* Bare 20-byte TCP header, plus the MSS option on SYN. No local data. */
+static bool send_probe_tcp(const uint8_t mac[6], const struct tcp_rx *rx,
+                           uint8_t flags, uint32_t sequence, uint32_t ack,
+                           uint16_t window) {
+    uint8_t *ip = &transmit_buffer[NET_ETH_HEADER];
+    uint8_t *tcp = &ip[NET_IPV4_HEADER];
+    uint16_t length = flags == TCP_SYN ? 24U : 20U;
+    uint32_t sum = 6U + length;
+    uint16_t i;
+    ethernet_header(transmit_buffer, mac, NET_ETHERTYPE_IPV4);
+    (void)ipv4_header(ip, length, 6U, rx->tuple.local_ip, rx->tuple.remote_ip);
+    bytes_zero(tcp, length);
+    write_be16(tcp, rx->tuple.local_port);
+    write_be16(tcp + 2U, rx->tuple.remote_port);
+    write_be32(tcp + 4U, sequence);
+    write_be32(tcp + 8U, ack);
+    tcp[12] = (uint8_t)((length / 4U) << 4U);
+    tcp[13] = flags;
+    write_be16(tcp + 14U, window);
+    if (flags == TCP_SYN) {
+        tcp[20] = 2U; tcp[21] = 4U; write_be16(tcp + 22U, 1460U);
+    }
+    for (i = 12U; i < 20U; i += 2U) { sum += read_be16(ip + i); }
+    for (i = 0U; i < length; i += 2U) { sum += read_be16(tcp + i); }
+    while ((sum >> 16U) != 0U) { sum = (sum & 0xffffU) + (sum >> 16U); }
+    write_be16(tcp + 16U, (uint16_t)~sum);
+    return e1000_send(transmit_buffer, NET_ETH_HEADER + NET_IPV4_HEADER + length);
+}
+
+enum net_result net_tcp_probe(const char *host, size_t host_length,
+                              struct boring_net_tcp_probe *request, size_t *received) {
+    uint32_t address, isn, serial, next_retry = 1000U;
+    uint8_t mac[6];
+    uint16_t pit = 0U;
+    struct timer_poll_clock clock;
+    enum net_result status;
+    bool established = false;
+    size_t total = 0U;
+    if (received == NULL) { return NET_RESULT_INVALID_HOST; }
+    *received = 0U;
+    if (host == NULL || host_length == 0U || host_length > BORING_NET_HOST_MAX ||
+        request == NULL || request->abi_version != BORING_NET_TCP_PROBE_ABI_VERSION ||
+        request->reserved != 0U || request->port == 0U) { return NET_RESULT_INVALID_HOST; }
+    status = prepare_udp_peer(host, host_length, &address);
+    if (status != NET_RESULT_OK) { return status; }
+    /* Deliberately only an on-link diagnostic; not an Internet transport.
+     * PIT/serial correlation is not secure randomized ISN generation. */
+    if ((address & config.subnet_mask) != (config.address & config.subnet_mask) ||
+        config.subnet_mask == 0U) { return NET_RESULT_INVALID_HOST; }
+    if (probe_sequence >= 16384U) { return NET_RESULT_NO_SPACE; }
+    if (!resolve_mac(address, mac)) { return NET_RESULT_NO_ROUTE; }
+    serial = probe_sequence++;
+    (void)timer_read_pit_count(&pit);
+    isn = 0x42540000U + serial * 65537U + pit;
+    if (!tcp_rx_begin(&probe_rx, (struct tcp_tuple){config.address, address,
+                      (uint16_t)(49152U + serial), request->port}, isn) ||
+        !timer_poll_start(&clock)) { return NET_RESULT_DRIVER_ERROR; }
+    if (!send_probe_tcp(mac, &probe_rx, TCP_SYN, isn, 0U, TCP_RX_CAPACITY)) {
+        return NET_RESULT_DRIVER_ERROR;
+    }
+    status = NET_RESULT_TIMEOUT;
+    /* One total deadline, unchanged by traffic. At most two SYN retries. */
+    while (!timer_poll_expired(&clock, 3500U)) {
+        size_t length = 0U;
+        struct tcp_segment segment;
+        enum tcp_rx_action action;
+        uint32_t elapsed = timer_poll_elapsed_ms(&clock);
+        if (!clock.valid) { status = NET_RESULT_DRIVER_ERROR; break; }
+        if (!established && elapsed >= next_retry && next_retry <= 2000U) {
+            if (!send_probe_tcp(mac, &probe_rx, TCP_SYN, isn, 0U, TCP_RX_CAPACITY)) {
+                status = NET_RESULT_DRIVER_ERROR; break;
+            }
+            next_retry += 1000U;
+        }
+        /* Shared poll keeps owned UDP endpoints and ARP serviced while
+         * this synchronous TCP probe is active. No TCP state persists. */
+        if (!poll_frame(&length)) { status = NET_RESULT_DRIVER_ERROR; break; }
+        if (length < NET_ETH_HEADER || !bytes_equal(frame_buffer, nic_info.mac, 6U) ||
+            read_be16(frame_buffer + 12U) != NET_ETHERTYPE_IPV4 ||
+            !tcp_parse_ipv4(frame_buffer + NET_ETH_HEADER, length - NET_ETH_HEADER, &segment)) {
+            continue;
+        }
+        action = tcp_rx_accept(&probe_rx, &segment);
+        if (action == TCP_RX_WAS_RESET) { status = NET_RESULT_RESET; break; }
+        if (action != TCP_RX_SEND_ACK) { continue; }
+        established = true;
+        if (!send_probe_tcp(mac, &probe_rx, TCP_ACK, probe_rx.send_next,
+                            probe_rx.receive_next, tcp_rx_window(&probe_rx))) {
+            status = NET_RESULT_DRIVER_ERROR; break;
+        }
+        if (probe_rx.count > BORING_NET_TCP_PROBE_MAX) {
+            status = NET_RESULT_MESSAGE_SIZE; break;
+        }
+        if (probe_rx.state == TCP_RX_PEER_FIN) {
+            /* Exercise prefix reads in kernel, not a userspace stream ABI. */
+            for (;;) {
+                uint8_t bytes[2];
+                size_t got;
+                enum tcp_read_result result = tcp_rx_read(&probe_rx, bytes, sizeof(bytes), &got);
+                if (result == TCP_READ_EOF) { status = NET_RESULT_OK; break; }
+                if (result != TCP_READ_DATA || got > BORING_NET_TCP_PROBE_MAX - total) {
+                    status = NET_RESULT_DRIVER_ERROR; break;
+                }
+                bytes_copy(request->bytes + total, bytes, got);
+                total += got;
+            }
+            break;
+        }
+    }
+    if (!clock.valid) { status = NET_RESULT_DRIVER_ERROR; }
+    /* Abortive diagnostic teardown, not a graceful local FIN or TIME-WAIT.
+     * Never leave a live connection in the kernel after returning. */
+    if (established && status != NET_RESULT_RESET &&
+        !send_probe_tcp(mac, &probe_rx, TCP_RST, probe_rx.send_next, 0U, 0U)) {
+        status = NET_RESULT_DRIVER_ERROR;
+    }
+    probe_rx.state = TCP_RX_CLOSED;
+    if (status == NET_RESULT_OK) { *received = total; }
+    return status;
 }

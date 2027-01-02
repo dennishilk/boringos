@@ -20,7 +20,8 @@ enum net_result {
     NET_RESULT_TIMEOUT,
     NET_RESULT_MESSAGE_SIZE,
     NET_RESULT_NO_ROUTE,
-    NET_RESULT_NO_SPACE
+    NET_RESULT_NO_SPACE,
+    NET_RESULT_RESET
 };
 
 enum net_result net_ping_host(const char *host, size_t host_length,
@@ -35,6 +36,9 @@ enum net_result net_udp_connect(const char *host, size_t host_length, uint16_t p
 enum net_result net_udp_send(struct udp_handle handle, const uint8_t *bytes, size_t length);
 enum net_result net_udp_receive(struct udp_handle handle, uint8_t *bytes, size_t capacity,
                                 size_t *received);
+
+enum net_result net_tcp_probe(const char *host, size_t host_length,
+                              struct boring_net_tcp_probe *request, size_t *received);
 
 /* Pure bounded parsers/checksums are public for host-side hostile-packet tests. */
 uint16_t net_checksum(const uint8_t *data, size_t length);

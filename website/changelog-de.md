@@ -1,5 +1,12 @@
 # Entwicklungschronik
 
+## 1. Januar 2027 – Defensiver TCP-Empfangsbaustein
+Ein begrenzter IPv4/TCP-Paketparser und ein Stream-Empfangsmodell
+bestehen 370 Host-Checks, darunter Prüfsummen, Sequenzüberlauf,
+Teillesen, FIN/EOF, Reset und Puffergrenzen. Dieser geprüfte Stand ist
+nur host-getestet; keine tatsächliche TCP-Verbindung behauptet.
+[28/28 Workflows, Commit](https://github.com/dennishilk/boringos/commit/b53d4bbe8e53bb91fd28bd6783a42d52bc25cccb).
+
 ## 31. Dezember 2026 – Verbundene native UDP-Endpunkte
 Acht prozesseigene Endpunkte besitzen unabhängige begrenzte Warteschlangen.
 Die isolierte E1000-QEMU-Abnahme (83 Kommandos, 190 Paketereignisse)

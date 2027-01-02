@@ -11,7 +11,7 @@
 #define BORING_SHELL_ESCAPE_MAX 8U
 #define BORING_SHELL_HISTORY_CAPACITY 16U
 #define BORING_SHELL_COMMAND_NAME_CAPACITY 16U
-#define BORING_SHELL_COMMAND_COUNT 23U
+#define BORING_SHELL_COMMAND_COUNT 24U
 #define BORING_SHELL_PROMPT_CAPACITY \
     (BORING_SYSTEM_USERNAME_CAPACITY + BORING_SYSTEM_HOSTNAME_CAPACITY + \
      BORING_SYSCALL_CWD_MAX + 8U)
@@ -42,7 +42,7 @@ static const char shell_command_names[BORING_SHELL_COMMAND_COUNT]
                                      [BORING_SHELL_COMMAND_NAME_CAPACITY] = {
     "help", "ls", "mkdir", "rmdir", "cd", "touch", "write", "rm",
     "clear", "pwd", "echo", "hostname", "uname", "whoami",
-    "ps", "history", "ping", "udp", "udps", "reboot", "shutdown", "exit", "logout"
+    "ps", "history", "ping", "udp", "udps", "tcpcheck", "reboot", "shutdown", "exit", "logout"
 };
 
 static void shell_exit_failure(void) __attribute__((noreturn));
@@ -1185,6 +1185,7 @@ static bool shell_command_help(const char *argument) {
            shell_write_text("\r\nNetworking:\r\n") &&
            shell_write_text("  ping <IPv4|hostname>\r\n") &&
            shell_write_text("  udp <IPv4|hostname> <port> <rx-max> <text>\r\n") &&
+           shell_write_text("  tcpcheck <host> <port> (on-link receive diagnostic)\r\n") &&
            shell_write_text("  udps open <host> <port> | send <fd> <text> | recv <fd> <max> | close <fd>\r\n") &&
            shell_write_text("\r\nPrograms (/bin):\r\n") &&
            shell_write_text("  boringfetch cat\r\n");
@@ -1762,6 +1763,43 @@ static bool shell_udp_number(const char *text, uint32_t max, uint32_t *out) {
     return true;
 }
 
+static struct boring_net_tcp_probe shell_tcp_packet;
+
+static bool shell_command_tcpcheck(char *argument) {
+    char *host, *port;
+    uint32_t number;
+    size_t i;
+    long result;
+    if (!shell_split(argument, &host, &port) || !shell_single_argument(host) ||
+        !shell_udp_number(port, 65535U, &number) || number == 0U) {
+        return shell_write_text("tcpcheck: usage: tcpcheck <host> <port>\r\n");
+    }
+    shell_tcp_packet.abi_version = BORING_NET_TCP_PROBE_ABI_VERSION;
+    shell_tcp_packet.port = (uint16_t)number;
+    shell_tcp_packet.reserved = 0U;
+    result = boring_tcp_probe(host, boring_strlen(host), &shell_tcp_packet);
+    if (result == -(long)BORING_SYSCALL_ETIMEDOUT) {
+        return shell_write_text("tcpcheck: response timeout\r\n");
+    }
+    if (result == -(long)BORING_SYSCALL_ECONNRESET) {
+        return shell_write_text("tcpcheck: connection reset\r\n");
+    }
+    if (result == -(long)BORING_SYSCALL_EMSGSIZE) {
+        return shell_write_text("tcpcheck: response too large\r\n");
+    }
+    if (result < 0L || result > (long)BORING_NET_TCP_PROBE_MAX) {
+        return shell_write_text("tcpcheck: probe failed\r\n");
+    }
+    if (!shell_write_text("TCP peer EOF, ") || !shell_write_u64((uint64_t)result) ||
+        !shell_write_text(" bytes (hex):")) { return false; }
+    for (i = 0U; i < (size_t)result; ++i) {
+        if (!shell_write_text(" ") || !shell_write_hex_u8(shell_tcp_packet.bytes[i])) {
+            return false;
+        }
+    }
+    return shell_write_text("\r\n");
+}
+
 static bool shell_command_udps(char *argument) {
     char *action, *tail, *first, *rest;
     uint32_t number, capacity;
@@ -1906,6 +1944,9 @@ static bool shell_execute_line(char *line) {
     }
     if (shell_text_equals(command, "history")) {
         return shell_command_history(argument);
+    }
+    if (shell_text_equals(command, "tcpcheck")) {
+        return shell_command_tcpcheck(argument);
     }
     if (shell_text_equals(command, "udps")) {
         return shell_command_udps(argument);

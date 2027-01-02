@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Bounded IPv4/TCP receive foundation. Not a socket or a NIC consumer yet. */
+/* Bounded IPv4/TCP receive foundation. Not a general socket; driven by the bounded probe. */
 #define TCP_RX_CAPACITY 2920U
 #define TCP_FIN 0x01U
 #define TCP_SYN 0x02U

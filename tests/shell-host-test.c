@@ -278,6 +278,17 @@ long boring_system_control(uint32_t action) {
 }
 
 long boring_fd_close(uint32_t fd) { (void)fd; return -1L; }
+long boring_tcp_probe(const char *host, size_t host_length, struct boring_net_tcp_probe *request) {
+    if (host == NULL || host_length != strlen(host) || request == NULL ||
+        request->abi_version != BORING_NET_TCP_PROBE_ABI_VERSION || request->reserved != 0U) {
+        return -(long)BORING_SYSCALL_EINVAL;
+    }
+    if (request->port == 9101U) { return -(long)BORING_SYSCALL_ETIMEDOUT; }
+    if (request->port == 9102U) { return -(long)BORING_SYSCALL_ECONNRESET; }
+    if (request->port != 9100U) { return -(long)BORING_SYSCALL_EINVAL; }
+    request->bytes[0] = 0U; request->bytes[1] = 0x1bU; request->bytes[2] = 0xffU;
+    return 3L;
+}
 long boring_udp_connect(const char *host, size_t host_length, uint16_t port) {
     (void)host; (void)host_length; (void)port; return -1L;
 }
@@ -558,6 +569,22 @@ int main(void) {
         test_require(shell_execute_line(bad_line) &&
                      strstr(mock_output, "udp: invalid port") != NULL,
                      "UDP port validation");
+    }
+    {
+        char tcp_line[] = "tcpcheck echo.boring.test 9100";
+        char timeout_line[] = "tcpcheck echo.boring.test 9101";
+        char reset_line[] = "tcpcheck echo.boring.test 9102";
+        char invalid_line[] = "tcpcheck echo.boring.test 65536";
+        mock_output_length = 0U; mock_output[0] = '\0';
+        test_require(shell_execute_line(tcp_line) &&
+                     strstr(mock_output, "TCP peer EOF, 3 bytes (hex): 00 1B FF") != NULL,
+                     "TCP probe escape-safe output");
+        test_require(shell_execute_line(timeout_line) && strstr(mock_output, "tcpcheck: response timeout") != NULL,
+                     "TCP probe timeout output");
+        test_require(shell_execute_line(reset_line) && strstr(mock_output, "tcpcheck: connection reset") != NULL,
+                     "TCP probe reset output");
+        test_require(shell_execute_line(invalid_line) && strstr(mock_output, "tcpcheck: usage:") != NULL,
+                     "TCP probe port validation");
     }
     {
         char reboot_line[] = "reboot";

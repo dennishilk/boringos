@@ -204,7 +204,7 @@ existing PIT counter without relying on interrupts during a syscall. See
 offline E1000 QEMU acceptance now proves DHCP-supplied DNS A and bounded CNAME
 resolution, rejects unrelated DNS questions/owners, and verifies bounded DNS
 and ICMP silence with recovery. Physical Ethernet and external Internet access
-remain unverified; TCP, generic sockets and web access are not implemented. The M68 physical reference remains unchanged.
+remain unverified; general-purpose TCP sockets and web access are not implemented. The M68 physical reference remains unchanged.
 
 The native runtime also exposes a bounded synchronous UDP exchange
 (`boring_net_udp_exchange`, demo: `udp <IPv4|hostname> <port> <rx-max> <text>`).
@@ -216,9 +216,9 @@ Connected native UDP descriptors now additionally expose separate
 `boring_udp_connect/send/receive` calls and existing FD close. A shared
 poll-driven receive path queues datagrams per endpoint, including during
 DNS/ping and synchronous UDP exchanges. No POSIX sockets, background RX,
-or TCP yet. See [connected UDP endpoints](docs/m69-networking.md#connected-native-udp-endpoints).
+or general-purpose TCP sockets yet. See [connected UDP endpoints](docs/m69-networking.md#connected-native-udp-endpoints).
 
-A [TCP receive foundation](docs/m69-networking.md#tcp-receive-foundation-host-tested-not-a-network-transport) now validates IPv4/TCP packets and models bounded stream reads/FIN on the host. It is not connected to the NIC yet; no TCP connection or web access is claimed.
+A [bounded TCP active-open probe](docs/m69-networking.md#tcp-receive-foundation-and-bounded-active-open-probe), `tcpcheck <host> <port>`, now exercises real SYN/SYN-ACK/ACK and binary receive through peer FIN in the isolated E1000 QEMU network. It is an on-link receive diagnostic with abortive teardown, not a TCP socket, general stream API or Internet client.
 
 ## Current boundaries
 
@@ -227,7 +227,7 @@ A [TCP receive foundation](docs/m69-networking.md#tcp-receive-foundation-host-te
 - the physically tested higher framebuffer is 1920x1080; native 3440x1440 was not attempted;
 - opening multiple windows at 1920x1080 can still be noticeably demanding;
 - full practical use of Cthulhu's installed 32 GiB is still future work;
-- M69 E1000 networking is QEMU-tested only; no physical NIC acceptance, TCP, audio, NVMe, SMP runtime or native GPU driver yet.
+- M69 E1000 networking is QEMU-tested only; no physical NIC acceptance, general TCP sockets, audio, NVMe, SMP runtime or native GPU driver yet.
 
 These are implementation boundaries, not promises disguised as support.
 

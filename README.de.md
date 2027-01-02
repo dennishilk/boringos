@@ -205,7 +205,7 @@ Details: [M69-Netzwerkvertrag](docs/m69-networking.md). Ein separater
 isolierter E1000-QEMU-Test belegt DNS-A-Auflösung über den per DHCP erhaltenen
 Resolver, begrenzte CNAME-Ketten, die Ablehnung fremder Fragen/Antwortnamen
 und begrenzte DNS-/ICMP-Timeouts mit anschließender Erholung. Physisches Ethernet
-und öffentliches Internet sind noch nicht bestätigt; TCP, allgemeine Sockets
+und öffentliches Internet sind noch nicht bestätigt; allgemeine TCP-Sockets
 und Webzugriff sind nicht implementiert. Die physische M68-Referenz bleibt erhalten.
 
 Die native Laufzeit bietet außerdem einen begrenzten synchronen UDP-Austausch
@@ -218,9 +218,9 @@ Verbundene native UDP-Endpunkte bieten zusätzlich getrennte
 `boring_udp_connect/send/receive`-Aufrufe und das vorhandene FD-Close.
 Der gemeinsame gepollte Empfang verteilt Datagramme auch während DNS/Ping
 und synchronem UDP-Austausch. Noch keine POSIX-Sockets, kein Empfang im
-Hintergrund, kein TCP. Details: [UDP-Endpunkte](docs/m69-networking.md#connected-native-udp-endpoints).
+Hintergrund, keine allgemeinen TCP-Sockets. Details: [UDP-Endpunkte](docs/m69-networking.md#connected-native-udp-endpoints).
 
-Ein [TCP-Empfangsbaustein](docs/m69-networking.md#tcp-receive-foundation-host-tested-not-a-network-transport) prüft IPv4/TCP-Pakete und modelliert begrenzte Stream-Leseoperationen/FIN im Host-Test. Noch kein NIC-Anschluss, keine TCP-Verbindung oder Webzugriff.
+Ein [begrenzter TCP-Diagnosetest](docs/m69-networking.md#tcp-receive-foundation-and-bounded-active-open-probe), `tcpcheck <host> <port>`, prüft echte SYN/SYN-ACK/ACK-Pakete und Binärempfang bis Peer-FIN im isolierten E1000-QEMU-Netz. Nur lokales Subnetz, Empfang und RST-Abbruch; kein allgemeiner TCP-Socket, Stream-API oder Internet-Client.
 
 ## Aktuelle Grenzen
 
@@ -229,7 +229,7 @@ Ein [TCP-Empfangsbaustein](docs/m69-networking.md#tcp-receive-foundation-host-te
 - der physisch getestete höhere Framebuffer ist 1920x1080; natives 3440x1440 wurde nicht versucht;
 - mehrere Fenster bei 1920x1080 zu öffnen, kann noch spürbar aufwendig sein;
 - die vollständige praktische Nutzung der installierten 32 GiB auf Cthulhu ist noch zukünftige Arbeit;
-- M69-E1000-Netzwerk bisher nur QEMU-getestet; physische NIC-Abnahme, TCP, Audio, NVMe, SMP-Runtime und native GPU-Treiber stehen noch aus.
+- M69-E1000-Netzwerk bisher nur QEMU-getestet; physische NIC-Abnahme, allgemeine TCP-Sockets, Audio, NVMe, SMP-Runtime und native GPU-Treiber stehen noch aus.
 
 Das sind Implementierungsgrenzen und keine als Support verkleideten Versprechen.
 

@@ -26,9 +26,9 @@ jobs:
         run: make net-host-test shell-host-test fd-host-test
       - name: E1000 DHCP ARP IPv4 ICMP acceptance
         run: sh ./tests/m69-network-qemu.sh
-      - name: Offline E1000 DNS, ICMP and native UDP descriptors
+      - name: Offline E1000 DNS, ICMP, UDP descriptors and bounded TCP probe
         run: python3 tests/m69-dns-qemu.py
-      - name: Upload M69 DNS and UDP packet-peer and serial evidence
+      - name: Upload M69 DNS, UDP and TCP packet-peer and serial evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:

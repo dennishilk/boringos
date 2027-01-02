@@ -252,6 +252,20 @@ int main(void) {
         check(net_udp_exchange("192.0.2.80", 10U, &request, &received)
               == NET_RESULT_NO_DEVICE && received == 0U, "UDP missing NIC returns error");
     }
+    {
+        struct boring_net_tcp_probe request = {0};
+        size_t received = 99U;
+        check(net_tcp_probe("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST && received == 0U, "TCP invalid ABI");
+        request.abi_version = BORING_NET_TCP_PROBE_ABI_VERSION;
+        request.port = 9100U;
+        request.reserved = 1U;
+        check(net_tcp_probe("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_INVALID_HOST, "TCP reserved field");
+        request.reserved = 0U;
+        check(net_tcp_probe("192.0.2.80", 10U, &request, &received)
+              == NET_RESULT_NO_DEVICE && received == 0U, "TCP absent NIC");
+    }
     test_dns_answer();
     test_polled_clock();
 

@@ -123,8 +123,16 @@ enum tcp_rx_action tcp_rx_accept(struct tcp_rx *rx, const struct tcp_segment *se
     if (rx->state != TCP_RX_ESTABLISHED && rx->state != TCP_RX_PEER_FIN) {
         return TCP_RX_IGNORE;
     }
+    /* A lost final handshake ACK can cause a replay of the original
+     * SYN-ACK. Acknowledge it without changing state or sequence space.
+     * Other synchronized SYNs are not accepted by this limited model. */
+    if (rx->state == TCP_RX_ESTABLISHED && seg->flags == (TCP_SYN | TCP_ACK) &&
+        seg->payload_length == 0U && seg->acknowledgement == rx->send_next &&
+        seg->sequence + 1U == rx->receive_next) {
+        return TCP_RX_SEND_ACK;
+    }
     /* No local data in flight in this slice. Ignore non-exact ACKs,
-     * unsupported extensions and SYN in synchronized states. */
+     * unsupported extensions and other SYNs in synchronized states. */
     if (seg->flags == TCP_RST || seg->flags == (TCP_RST | TCP_ACK)) {
         if (seg->sequence != rx->receive_next || seg->payload_length != 0U) {
             return TCP_RX_IGNORE;

@@ -1,5 +1,12 @@
 # Development chronicle
 
+## 1 January 2027 – Defensive TCP receive foundation
+A bounded IPv4/TCP decoder and stream-state model pass 370 host checks,
+including checksums, sequence wrap, partial reads, FIN/EOF, reset and
+buffer capacity. This reviewed revision is host-tested only; no
+on-wire TCP connection is claimed.
+[28/28 workflows, commit](https://github.com/dennishilk/boringos/commit/b53d4bbe8e53bb91fd28bd6783a42d52bc25cccb).
+
 ## 31 December 2026 – Connected native UDP endpoints
 Eight process-owned endpoints now have independent bounded queues. The
 offline E1000 peer and guest evidence (83 commands, 190 events) verify

@@ -811,6 +811,29 @@ static uint64_t syscall_udp_error(enum net_result result) {
     }
 }
 
+static uint64_t syscall_tcp_probe(uint64_t user_host, uint64_t host_length,
+                                  uint64_t user_request) {
+    char host[BORING_NET_HOST_MAX + 1U];
+    struct boring_net_tcp_probe request;
+    size_t received = 0U;
+    enum net_result status;
+    int copy_error;
+    if (!syscall_user_range_accessible((uintptr_t)user_request, sizeof(request), true) ||
+        !syscall_copy_from_user(&request, (uintptr_t)user_request, sizeof(request))) {
+        return syscall_error(BORING_SYSCALL_EFAULT);
+    }
+    copy_error = syscall_copy_explicit_string(user_host, host_length, BORING_NET_HOST_MAX, host);
+    if (copy_error != 0) { return syscall_error(copy_error); }
+    status = net_tcp_probe(host, (size_t)host_length, &request, &received);
+    if (status == NET_RESULT_RESET) { return syscall_error(BORING_SYSCALL_ECONNRESET); }
+    if (status != NET_RESULT_OK) { return syscall_udp_error(status); }
+    if (received != 0U && !syscall_copy_to_user((uintptr_t)user_request +
+        offsetof(struct boring_net_tcp_probe, bytes), request.bytes, received)) {
+        return syscall_error(BORING_SYSCALL_EFAULT);
+    }
+    return received;
+}
+
 static uint64_t syscall_udp_connect(uint64_t user_host, uint64_t host_length, uint64_t port) {
     char host[BORING_NET_HOST_MAX + 1U];
     struct process *const process = process_current();
@@ -2785,6 +2808,9 @@ void x86_64_syscall_dispatch(struct x86_64_syscall_frame *frame) {
             break;
         case BORING_SYS_UDP_SEND:
             result = syscall_udp_io(frame->rdi, frame->rsi, frame->rdx, false);
+            break;
+        case BORING_SYS_TCP_PROBE:
+            result = syscall_tcp_probe(frame->rdi, frame->rsi, frame->rdx);
             break;
         case BORING_SYS_UDP_RECEIVE:
             result = syscall_udp_io(frame->rdi, frame->rsi, frame->rdx, true);

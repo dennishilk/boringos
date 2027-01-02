@@ -88,6 +88,9 @@ static void stream_tests(void) {
     CHECK(rx.state==TCP_RX_SYN_SENT);
     CHECK(inject(&rx,UINT32_MAX-2U,0,TCP_SYN|TCP_ACK,NULL,0)==TCP_RX_SEND_ACK);
     CHECK(rx.receive_next==UINT32_MAX-1U && tcp_rx_window(&rx)==TCP_RX_CAPACITY);
+    CHECK(inject(&rx,UINT32_MAX-2U,0,TCP_SYN|TCP_ACK,NULL,0)==TCP_RX_SEND_ACK);
+    CHECK(rx.receive_next==UINT32_MAX-1U && rx.count==0);
+    CHECK(inject(&rx,UINT32_MAX-3U,0,TCP_SYN|TCP_ACK,NULL,0)==TCP_RX_IGNORE);
     CHECK(tcp_rx_read(&rx,out,2,&got)==TCP_READ_WOULD_BLOCK && got==0);
     CHECK(inject(&rx,1,0,TCP_ACK,data+3,4)==TCP_RX_SEND_ACK && rx.count==0);
     CHECK(inject(&rx,UINT32_MAX-1U,0,TCP_ACK,data,3)==TCP_RX_SEND_ACK);

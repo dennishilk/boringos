@@ -314,52 +314,65 @@ verzögerte Antworten während DNS/Ping und simultanem synchronem Austausch,
 Fehlerpfade und Ressourcenfreigabe beim Prozessende werden isoliert
 geprüft. Keine POSIX-Kompatibilität, kein Hintergrundempfang und kein TCP.
 
-## TCP receive foundation (host-tested, not a network transport)
+## TCP receive foundation and bounded active-open probe
 
-The freestanding `tcp_rx.c` module is compiled with the kernel sources
-and tested by `make net-host-test`. It is deliberately **not connected to
-the NIC or a new syscall**. No SYN is sent on the wire and the internal
-state model does not yet constitute a TCP implementation.
+The freestanding `tcp_rx.c` module validates IPv4/TCP length, IP and
+mandatory TCP pseudo-header checksums, reserved/fragment bits, nonzero
+ports, TCP data offset and option framing. An exact tuple and sequence
+model retains in-order bytes in a 2920-byte ring; partial reads do not
+lose the suffix, FIN consumes sequence space and EOF follows the last
+byte. Host tests cover malformed packets, sequence wrap, reset and
+window capacity.
 
-- An IPv4/TCP decoder checks header and total lengths, IPv4 checksum,
-  reserved/fragment bits, nonzero ports, TCP data offset, bounded option
-  framing, and the mandatory pseudo-header checksum. Only IPv4 up to
-  Ethernet MTU 1500 is accepted. MAC/routing checks belong to the future
-  dispatcher; option negotiation is not implemented.
-- The active-open receive model accepts only a matching four-tuple and
-  exact ACK of the caller-supplied SYN sequence. It models establishment,
-  in-order receive, peer FIN and reset. The caller must implement ISN
-  selection, actual transmit, timer/retries, port ownership and teardown.
-- A 2920-byte ring retains unread bytes across prefix reads. FIN consumes
-  sequence space and is exposed as EOF only after buffered bytes drain.
-  Reset, would-block and EOF are distinct. Invalid buffers do not dequeue.
-  Future, duplicate, overlapping or over-capacity segments are not
-  retained; a cumulative ACK action never advances past stored data.
-  FIN is accepted only when its sequence byte is within the available
-  window. Reading reopens local capacity; advertising it on the wire
-  remains to be implemented.
+Syscall 51 (`boring_tcp_probe`, shell `tcpcheck <host> <port>`) is a
+**synchronous on-link diagnostic**, not a TCP socket. It resolves the
+peer with the existing DNS/ARP path, sends a SYN (window 2920, MSS 1460),
+accepts only a valid matching SYN-ACK and sends an empty ACK. If the
+peer replays the original SYN-ACK before data, the guest acknowledges
+again without advancing state. All polling uses the common E1000
+receive path, preserving ARP and owned UDP queues. The probe allows two
+SYN retransmissions (1 s and 2 s) within one 3.5 s TCP deadline after
+separate bounded DHCP/DNS/ARP setup. The receive result is up to 64 bytes
+through peer FIN, using two-byte reads internally after FIN; the caller
+receives the complete binary result or a distinct error. No local
+application data is sent. A matching RST gives ECONNRESET, silence
+ETIMEDOUT, oversized reply EMSGSIZE. On completion or established
+failure the diagnostic aborts with RST; **not graceful local FIN**.
 
-Host tests parse independently checksummed packets, reject truncation,
-malformed headers/options/checksums/fragments and exercise sequence wrap,
-wrong tuple/ACK, a seven-byte binary stream in two segments (FIN on the
-last), repeated FIN, two-byte reads, EOF, reset, full buffer and reopening
-capacity. This proves the model only. The next step is a real offline
-E1000 active-open exchange, with peer-observed acknowledgments including
-data and FIN and bounded network failure/recovery. Retransmission,
+Source ports 49152–65535 are never reused for a probe in one boot;
+exhaustion returns an error. Initial sequence values use a boot-local
+serial and PIT sample, not cryptographic randomization. This is only
+for trusted on-link diagnostic peers, not for untrusted/public traffic.
+Normal connection management, secure ISNs, route-wide interoperability,
+FD ownership, user stream read/write, window update frames on drain,
 out-of-order reassembly, overlap handling, full flow/congestion control,
-local data send and close/TIME-WAIT, asynchronous receive, TCP sockets,
-HTTP, public Internet and physical networking are not established.
+data retransmission, local FIN/TIME-WAIT and background RX are future
+work. This is not a full RFC 9293 implementation and does not establish
+HTTP, HTTPS, Internet or physical/Live-desktop networking.
 
-Protocol reference: [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html)
-(sequence numbers, close semantics and window management).
+The offline E1000 fixture independently checks every guest TCP checksum,
+SYN options/window, tuple, sequence and cumulative acknowledgment.
+It sends wrong ACK/port/IP/checksum before valid SYN-ACK, simulates a
+lost final ACK by replaying the valid SYN-ACK, then sends seven binary
+bytes split 3+4 with FIN. It requires the guest to ACK the data and FIN
+before abortive teardown; exact hexadecimal shell output cannot
+confuse binary bytes with terminal control sequences. An existing UDP
+descriptor receives a datagram while TCP polls. Separate cases cover
+silent SYN (three identical attempts), matching reset, successful retry
+established silence, oversized reply (65 bytes) and empty FIN, with DNS/ping recovery in the same shell.
+Host tests retain malformed packet, duplicate FIN and zero-window tests.
 
-**Deutsch:** Ein freistehender, host-getesteter TCP-Empfangsbaustein
-prüft IPv4/TCP-Pakete und modelliert SYN-ACK, in Reihenfolge empfangene
-Bytes, FIN und Reset. Teilweises Lesen erhält ungelesene Bytes; EOF kommt
-erst nach dem letzten Byte. Ein voller Ring bestätigt keine ungespeicherten
-Daten. Die Host-Tests verwenden unabhängige Paketprüfsummen, 7 Binärbytes
-in zwei Segmenten, 2-Byte-Leseoperationen und wiederholtes FIN.
-Noch kein NIC-Anschluss, kein versendetes SYN, kein TCP-Syscall und kein
-QEMU-TCP-Verbindungsnachweis. Der nächste Schritt ist die tatsächliche
-isolierte E1000-Verbindung; vollständige Fluss-/Staukontrolle,
-Wiederholungen, Senden und Schließen bleiben offen.
+Protocol reference: [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html).
+
+**Deutsch:** `tcpcheck <host> <port>` (Syscall 51) ist ein synchroner
+TCP-Diagnosetest für vertrauenswürdige Gegenstellen im lokalen Subnetz.
+SYN/SYN-ACK/ACK, wiederholtes SYN bzw. SYN-ACK, sieben Binärbytes in
+zwei Segmenten und FIN werden über echte E1000-Pakete im isolierten
+QEMU-Netz geprüft. Der Kernel liest intern in 2-Byte-Schritten, gibt
+aber nur den vollständigen empfangenen Inhalt (max. 64 Bytes) bei
+Peer-EOF an den Userspace weiter. Timeout, Reset und zu große Antwort
+sind Fehler. Ein RST beendet den Test, kein reguläres lokales FIN.
+Der TCP-Teil wartet höchstens 3,5 s zuzüglich separat begrenzter
+Adressauflösung. Kein dauerhafter TCP-Deskriptor, kein Anwendungs-Senden,
+keine vollständige TCP-Fluss-/Staukontrolle, keine sichere ISN-Erzeugung,
+kein Internet-, HTTP-, physischer oder Live-Desktop-Netzwerknachweis.

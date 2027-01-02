@@ -616,13 +616,13 @@ $(BORINGFS_FIXTURE): tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALID
 	$(HOST_CC) $(HOST_CPPFLAGS) $(HOST_CFLAGS) \
 		tests/boringfs-fixture.c $(BORINGFS_CODEC) $(BORINGFS_VALIDATE) -o $@
 
-$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c \
-		kernel/include/boring/net.h kernel/include/boring/udp_endpoint.h kernel/include/boring/e1000.h \
+$(NET_HOST_TEST): tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c kernel/core/tcp_rx.c \
+		kernel/include/boring/net.h kernel/include/boring/udp_endpoint.h kernel/include/boring/tcp_rx.h kernel/include/boring/e1000.h \
 		kernel/include/boring/syscall_abi.h kernel/include/boring/cpu.h \
 		kernel/include/boring/io.h kernel/include/boring/timer.h
 	@mkdir -p $(dir $@)
 	$(HOST_CC) -Ikernel/include $(HOST_CFLAGS) \
-		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c -o $@
+		tests/net-host-test.c kernel/core/net.c kernel/core/timer_poll.c kernel/core/udp_endpoint.c kernel/core/tcp_rx.c -o $@
 
 $(TCP_RX_HOST_TEST): tests/tcp-rx-host-test.c kernel/core/tcp_rx.c kernel/include/boring/tcp_rx.h
 	@mkdir -p $(dir $@)

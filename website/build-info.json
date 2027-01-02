@@ -2,14 +2,14 @@
   "schema_version": 1,
   "kind": "verified-build-snapshot",
   "repository": "dennishilk/boringos",
-  "commit": "3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b",
+  "commit": "b53d4bbe8e53bb91fd28bd6783a42d52bc25cccb",
   "kernel_version": "0.0.62-dev",
-  "built_utc": "2026-12-31T05:32:46Z",
+  "built_utc": "2027-01-01T05:47:20Z",
   "source_tree": "clean",
   "iso": {
     "name": "BoringOS-Live.iso",
-    "size_bytes": 6187008,
-    "sha256": "c2858017c6faf2524791623fe3a6a518e95dcef583e9a827e049b7ddfe65b570"
+    "size_bytes": 6193152,
+    "sha256": "dceee1f071084519ac0808d23089d3664a2d8b1023c312064a69ba5ae0dc5105"
   },
   "tests": {
     "host_contracts": "pass",
@@ -26,19 +26,19 @@
     "ventoy": "not-tested"
   },
   "workflow": {
-    "run_id": 52909216550,
+    "run_id": 53096433667,
     "event": "push",
     "name": "BoringOS Live ISO",
-    "url": "https://github.com/dennishilk/boringos/actions/runs/52909216550",
+    "url": "https://github.com/dennishilk/boringos/actions/runs/53096433667",
     "conclusion": "success"
   },
   "artifact": {
-    "id": 18305749146,
-    "name": "BoringOS-Live-3b140bddb8d3a28cf9338c3edacd4a2ce4da2d8b",
-    "url": "https://github.com/dennishilk/boringos/actions/runs/52909216550/artifacts/18305749146",
-    "expires_at": "2027-01-28T05:33:41Z",
+    "id": 18383693651,
+    "name": "BoringOS-Live-b53d4bbe8e53bb91fd28bd6783a42d52bc25cccb",
+    "url": "https://github.com/dennishilk/boringos/actions/runs/53096433667/artifacts/18383693651",
+    "expires_at": "2027-01-29T05:48:17Z",
     "login_required": true,
-    "archive_sha256": "0d49bb83afdd5fdf6a5739220c8fd9a5dace3ec915e01ac576b47f87d439dbc0"
+    "archive_sha256": "d71415773d4a22e06761a9c09aa7d58ec961fcd4f1e84b4f6ce4054e9a896d2f"
   },
-  "verified_at": "2026-12-31T05:50:42Z"
+  "verified_at": "2027-01-01T06:06:40Z"
 }

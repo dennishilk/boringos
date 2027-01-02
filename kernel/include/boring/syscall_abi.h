@@ -58,6 +58,7 @@
 #define BORING_SYS_UDP_CONNECT 48
 #define BORING_SYS_UDP_SEND 49
 #define BORING_SYS_UDP_RECEIVE 50
+#define BORING_SYS_TCP_PROBE 51
 
 #define BORING_SYSTEM_REBOOT 1U
 #define BORING_SYSTEM_POWEROFF 2U
@@ -67,6 +68,8 @@
 #define BORING_NET_PING_ABI_VERSION 1U
 #define BORING_NET_RTT_TIMEOUT 0xffffffffU
 #define BORING_NET_UDP_MAX 1472U
+#define BORING_NET_TCP_PROBE_MAX 64U
+#define BORING_NET_TCP_PROBE_ABI_VERSION 1U
 #define BORING_NET_UDP_ABI_VERSION 1U
 
 #define BORING_SYSCALL_DEBUG_WRITE_MAX 64
@@ -158,6 +161,7 @@
 #define BORING_SYSCALL_ENETUNREACH 18
 #define BORING_SYSCALL_ETIMEDOUT 19
 #define BORING_SYSCALL_EMSGSIZE 20
+#define BORING_SYSCALL_ECONNRESET 21
 
 #ifndef __ASSEMBLER__
 
@@ -206,6 +210,14 @@ struct boring_net_udp_exchange {
     uint16_t rx_capacity;
     uint16_t reserved;
     uint8_t bytes[BORING_NET_UDP_MAX];
+};
+
+/* Diagnostic, bounded active open and receive through peer FIN. */
+struct boring_net_tcp_probe {
+    uint32_t abi_version;
+    uint16_t port;
+    uint16_t reserved;
+    uint8_t bytes[BORING_NET_TCP_PROBE_MAX];
 };
 
 struct boring_net_ping_result {
@@ -403,6 +415,7 @@ _Static_assert(BORING_SYS_NET_UDP_EXCHANGE == 47, "UDP syscall number");
 _Static_assert(BORING_SYS_UDP_CONNECT == 48 && BORING_SYS_UDP_SEND == 49 &&
                BORING_SYS_UDP_RECEIVE == 50, "UDP descriptor syscall numbers");
 _Static_assert(sizeof(struct boring_net_udp_exchange) == 1484U, "UDP ABI size");
+_Static_assert(BORING_SYS_TCP_PROBE == 51 && sizeof(struct boring_net_tcp_probe) == 72U, "TCP probe ABI");
 _Static_assert(sizeof(struct boring_net_ping_result) == 60U,
                "BoringOS ping result ABI size must remain fixed");
 _Static_assert(sizeof(struct boring_dirent) == 272U,

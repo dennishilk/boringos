@@ -58,6 +58,14 @@ def udp(src, dst, sport, dport, data):
     return h[:6] + struct.pack("!H", check or 0xffff) + data
 
 
+def tcp_segment(src, dst, sport, dport, seq, ack, flags, data=b"", window=4096):
+    header = struct.pack("!HHIIBBHHH", sport, dport, seq & 0xffffffff,
+                         ack & 0xffffffff, 0x50, flags, window, 0, 0)
+    body = header + data
+    check = checksum(src + dst + struct.pack("!BBH", 0, 6, len(body)) + body)
+    return body[:16] + struct.pack("!H", check) + body[18:]
+
+
 def dhcp_options(data):
     opts = {}
     i = 0
@@ -105,6 +113,8 @@ class Peer:
         self.desc_ports = {}
         self.pending_ping = None
         self.pending_sync = None
+        self.tcp_flows = {}
+        self.pending_tcp_udp = None
 
     def record(self, kind, **fields):
         self.events.append(dict(kind=kind, **fields))
@@ -206,6 +216,8 @@ class Peer:
         elif data == b"ping-hold":
             require(sport == self.desc_ports["a"], "A port changed")
             self.pending_ping = sport
+        elif data == b"tcp-hold":
+            self.pending_tcp_udp = sport
         elif data == b"sync-hold":
             require(sport == self.desc_ports["b"], "B port changed")
             self.pending_sync = sport
@@ -292,6 +304,104 @@ class Peer:
         else:
             raise RuntimeError("unexpected application UDP payload")
 
+    def application_tcp(self, src, dst, payload, dstmac):
+        require(src == LEASE and dst == ECHO and dstmac == MACS[ECHO] and
+                len(payload) >= 20 and checksum(src + dst +
+                    struct.pack("!BBH", 0, 6, len(payload)) + payload) == 0,
+                "invalid guest TCP packet/checksum")
+        sport, port, seq, ack, doff, flags, window = struct.unpack_from("!HHIIBBH", payload)
+        require(49152 <= sport <= 65535 and port in (9100, 9101, 9102, 9103, 9104, 9105, 9106),
+                "unexpected TCP tuple")
+        hlen = (doff >> 4) * 4
+        require(hlen >= 20 and hlen == len(payload), "expected empty guest TCP segment")
+        flow = self.tcp_flows.get(sport)
+        self.record("tcp-guest", source_port=sport, port=port, sequence=seq,
+                    acknowledgement=ack, flags=flags, window=window)
+        def reply(label, rseq, rack, rflags, data=b"", peer_port=port,
+                  bad_checksum=False, peer_ip=ECHO):
+            segment = tcp_segment(peer_ip, LEASE, peer_port, sport, rseq, rack, rflags, data)
+            if bad_checksum:
+                segment = segment[:16] + bytes((segment[16] ^ 0x80,)) + segment[17:]
+            self.send_ip(peer_ip, LEASE, 6, segment)
+            self.record("tcp-peer", label=label, destination_port=sport, port=peer_port,
+                        sequence=rseq & 0xffffffff, acknowledgement=rack & 0xffffffff,
+                        flags=rflags, payload=data.hex())
+        if flags == 2:
+            require(ack == 0 and window == 2920 and payload[20:24] == b"\x02\x04\x05\xb4",
+                    "SYN window or MSS is wrong")
+            if flow is None:
+                flow = dict(port=port, isn=seq, peer_isn=0xfffffffc, syns=0, phase="syn")
+                self.tcp_flows[sport] = flow
+            require(flow["port"] == port and flow["isn"] == seq and flow["phase"] == "syn",
+                    "retransmitted SYN changed tuple or sequence")
+            flow["syns"] += 1
+            if port == 9101 or (port == 9103 and flow["syns"] == 1):
+                return
+            if port == 9102:
+                reply("reset", 0, seq + 1, 0x14)
+                flow["phase"] = "reset"
+                return
+            if port == 9100:
+                require(self.pending_tcp_udp is not None, "missing pending UDP during TCP")
+                self.descriptor_reply("during-tcp", self.pending_tcp_udp, b"PING")
+                self.pending_tcp_udp = None
+                reply("wrong-ack", flow["peer_isn"], seq + 2, 0x12)
+                reply("wrong-port", flow["peer_isn"], seq + 1, 0x12, peer_port=9199)
+                reply("wrong-ip", flow["peer_isn"], seq + 1, 0x12, peer_ip=SILENT)
+                reply("bad-checksum", flow["peer_isn"], seq + 1, 0x12, bad_checksum=True)
+            reply("syn-ack", flow["peer_isn"], seq + 1, 0x12)
+            flow["phase"] = "final-ack"
+            return
+        require(flow is not None and flow["port"] == port and seq == (flow["isn"]+1)&0xffffffff,
+                "TCP response not matching established guest seq")
+        rnext = (flow["peer_isn"]+1)&0xffffffff
+        if flags == 4:
+            require(ack == 0 and window == 0 and flow["phase"] in ("done", "wait-data"),
+                    "unexpected abortive TCP teardown")
+            flow["phase"] = "closed"
+            return
+        require(flags == 0x10, "unexpected guest TCP flags")
+        if flow["phase"] in ("final-ack", "replay-ack"):
+            require(ack == rnext and window == 2920, "bad final/replayed handshake ACK")
+            if port == 9100 and flow["phase"] == "final-ack":
+                flow["phase"] = "replay-ack"
+                reply("replayed-syn-ack", flow["peer_isn"], seq, 0x12)
+                return
+            if port == 9104:
+                flow["phase"] = "wait-data"
+                return
+            if port == 9105:
+                flow["phase"] = "oversize-ack"
+                reply("oversize", rnext, seq, 0x10, bytes(range(65)))
+                return
+            if port == 9106:
+                flow["phase"] = "empty-fin-ack"
+                reply("empty-fin", rnext, seq, 0x11)
+                return
+            flow["phase"] = "data-ack"
+            reply("data-first", rnext, seq, 0x10, b"\x00A\xff")
+            return
+        if flow["phase"] == "data-ack":
+            require(ack == (rnext+3)&0xffffffff and window == 2917,
+                    "first cumulative ACK/window incorrect")
+            flow["phase"] = "fin-ack"
+            reply("data-fin", rnext+3, seq, 0x19, b"BC\x1bD")
+            return
+        if flow["phase"] == "oversize-ack":
+            require(ack == (rnext+65)&0xffffffff and window == 2855,
+                    "oversize bytes not acknowledged as retained")
+            flow["phase"] = "done"
+            return
+        if flow["phase"] == "empty-fin-ack":
+            require(ack == (rnext+1)&0xffffffff, "empty FIN does not consume seq")
+            flow["phase"] = "done"
+            return
+        if flow["phase"] == "fin-ack":
+            require(ack == (rnext+8)&0xffffffff, "FIN cumulative ACK incorrect")
+            flow["phase"] = "done"
+            return
+        raise RuntimeError("unexpected TCP ACK phase " + flow["phase"])
+
     def frame(self, frame):
         require(14 <= len(frame) <= 1518, "invalid Ethernet frame")
         dstmac, srcmac = frame[:6], frame[6:12]
@@ -329,6 +439,8 @@ class Peer:
                     self.application_udp(src, dst, sport, dport, payload[8:], dstmac)
                 else:
                     raise RuntimeError("unexpected UDP port")
+            elif proto == 6:
+                self.application_tcp(src, dst, payload, dstmac)
             elif proto == 1:
                 require(src == LEASE and dst in (ECHO, SILENT) and dstmac == MACS[dst]
                         and len(payload) == 64 and payload[:2] == b"\x08\0"
@@ -378,12 +490,14 @@ def main():
                                   stderr=error, bufsize=0, pass_fds=(right.fileno(),))
             right.close()
 
-            def pump_until(count, timeout, descriptor_after=None):
+            def pump_until(count, timeout, descriptor_after=None, tcp_after=None):
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
                     if (len(list(PROMPT.finditer(serial))) >= count and
                         (descriptor_after is None or any(e["kind"] == "descriptor-request"
-                          for e in peer.events[descriptor_after:]))):
+                          for e in peer.events[descriptor_after:])) and
+                        (tcp_after is None or any(e["kind"] == "tcp-guest" and e["flags"] == 4
+                            for e in peer.events[tcp_after:]))):
                         return
                     require(vm.poll() is None, "QEMU exited while waiting for shell")
                     for fd in select.select([vm.stdout, left], [], [], 0.05)[0]:
@@ -397,14 +511,15 @@ def main():
                                                   serial, re.I), "guest kernel failure")
                 raise RuntimeError(f"timeout awaiting prompt {count}")
 
-            def command(text, timeout=20):
+            def command(text, timeout=20, tcp_close=False):
                 before = len(peer.events)
                 existing = list(PROMPT.finditer(serial))
                 begin = existing[-1].end()
                 start = time.monotonic()
                 vm.stdin.write(text.encode("ascii") + b"\n")
                 vm.stdin.flush()
-                pump_until(len(existing) + 1, timeout, before if text.startswith("udps send ") else None)
+                pump_until(len(existing) + 1, timeout, before if text.startswith("udps send ") else None,
+                           before if tcp_close else None)
                 elapsed = round((time.monotonic() - start) * 1000)
                 end = list(PROMPT.finditer(serial))[-1].start()
                 result = serial[begin:end].decode(errors="replace")
@@ -568,6 +683,63 @@ def main():
                     expect(f"udps close {fd}", "UDP descriptor closed")
                 positive("echo.boring.test")
                 print("All eight endpoints reclaimed after actual Ring-3 shell exit and respawn: PASS", flush=True)
+                # Existing 83 commands remain unchanged, now extend the same guest.
+                expect("udps open 192.0.2.80 9000", "UDP descriptor 3")
+                expect("udps send 3 tcp-hold", "UDP sent 8 bytes")
+                # Peer emits pending UDP while the TCP handshake is active.
+                result, events, elapsed = command("tcpcheck echo.boring.test 9100", tcp_close=True)
+                require("TCP peer EOF, 7 bytes (hex): 00 41 FF 42 43 1B 44" in result,
+                        "binary TCP stream/EOF missing")
+                require([e["label"] for e in events_of(events,"descriptor-reply")]==["during-tcp"],
+                        "UDP was not sent during TCP polling")
+                labels = [e["label"] for e in events_of(events, "tcp-peer")]
+                require(labels == ["wrong-ack","wrong-port","wrong-ip","bad-checksum",
+                                   "syn-ack","replayed-syn-ack","data-first","data-fin"],
+                        "missing hostile/replayed handshake fixture")
+                guest = events_of(events, "tcp-guest")
+                require([e["flags"] for e in guest] == [2,16,16,16,16,4],
+                        "unexpected handshake/data ACK sequence")
+                require(guest[1]["sequence"] == guest[2]["sequence"] and
+                        guest[1]["acknowledgement"] == guest[2]["acknowledgement"],
+                        "replayed SYN-ACK advanced TCP sequence")
+                expect("udps recv 3 4", "UDP received 4 bytes (hex): 50 49 4E 47")
+                expect("udps close 3", "UDP descriptor closed")
+                print("Native TCP SYN/SYN-ACK/ACK, lost final ACK replay, 7 bytes/FIN and UDP coexistence: PASS", flush=True)
+                result, events, elapsed = command("tcpcheck 192.0.2.80 9101")
+                require("tcpcheck: response timeout" in result and 3000 <= elapsed < 15000,
+                        "silent SYN deadline failed")
+                guest = events_of(events, "tcp-guest")
+                require(len(guest)==3 and all(e==guest[0] for e in guest) and guest[0]["flags"]==2,
+                        "SYN retransmissions were not identical")
+                positive("echo.boring.test")
+                result, events, _ = command("tcpcheck 192.0.2.80 9102")
+                require("tcpcheck: connection reset" in result and
+                        [e["label"] for e in events_of(events,"tcp-peer")]==["reset"],
+                        "connection reset not distinct")
+                positive("echo.boring.test")
+                result, events, elapsed = command("tcpcheck 192.0.2.80 9103", tcp_close=True)
+                require("TCP peer EOF, 7 bytes (hex): 00 41 FF 42 43 1B 44" in result and
+                        len([e for e in events_of(events,"tcp-guest") if e["flags"]==2])==2,
+                        "retry recovery not observed")
+                result, events, elapsed = command("tcpcheck 192.0.2.80 9104", tcp_close=True)
+                require("tcpcheck: response timeout" in result and 3000 <= elapsed < 15000 and
+                        [e["flags"] for e in events_of(events,"tcp-guest")]==[2,16,4],
+                        "established silence deadline failed")
+                positive("echo.boring.test")
+                result, events, _ = command("tcpcheck 192.0.2.80 9105", tcp_close=True)
+                require("tcpcheck: response too large" in result and
+                        [e["label"] for e in events_of(events,"tcp-peer")]==["syn-ack","oversize"],
+                        "oversize TCP probe reply not rejected")
+                result, events, _ = command("tcpcheck 192.0.2.80 9106", tcp_close=True)
+                require("TCP peer EOF, 0 bytes (hex):" in result and
+                        [e["label"] for e in events_of(events,"tcp-peer")]==["syn-ack","empty-fin"],
+                        "empty stream FIN not distinguished")
+                positive("echo.boring.test")
+                require(len(peer.tcp_flows)==7 and
+                        [f["phase"] for f in peer.tcp_flows.values()]==["closed","syn","reset","closed","closed","closed","closed"],
+                        "TCP probe flow end states wrong")
+                print("TCP retries, silence, reset, abortive teardown and same-shell recovery: PASS", flush=True)
+
             finally:
                 (OUT / "serial.log").write_bytes(serial)
                 (OUT / "peer-events.json").write_text(json.dumps(peer.events, indent=2) + "\n")
